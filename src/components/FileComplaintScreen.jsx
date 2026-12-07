@@ -1,50 +1,99 @@
 import React, { useEffect, useRef, useState } from 'react';
 import LocationPage from './LocationPage';
-import { 
-  ChevronLeft, 
-  Mic, 
-  Edit3, 
-  Camera, 
-  MapPin, 
-  Sparkles, 
-  Check, 
-  CheckCircle2, 
+import SimulatedTag from './shared/SimulatedTag';
+import { StatusPill, StatusTimeline } from './shared/ComplaintDetails';
+import { api } from '../api';
+import { readStore, writeStore } from '../api/token';
+import { useAppState } from '../state/AppState';
+import {
+  ChevronLeft,
+  Mic,
+  Edit3,
+  Camera,
+  MapPin,
+  Sparkles,
+  Check,
+  CheckCircle2,
   Trash2,
-  RefreshCw,
   Eye,
   Bookmark,
   Send,
   Calendar,
-  FileText,
   Building2,
   Upload,
   StopCircle,
   RotateCcw,
   X,
-  AlertCircle
+  AlertCircle,
+  Loader2,
+  HelpCircle,
+  Gauge,
+  Tag,
+  ShieldCheck,
+  LogIn
 } from 'lucide-react';
 
-export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess }) {
-  // Sub-page navigation: null (main screen) | 'talk' | 'text' | 'photo' | 'location' | 'view-complaint' | 'status-view'
-  const [subPage, setSubPage] = useState(null);
+const DRAFT_KEY = 'loksha.draft';
 
-  // Initial state: ALL 4 options UNCHECKED by default
-  const [voiceData, setVoiceData] = useState('');
-  const [textData, setTextData] = useState('');
-  const [photoData, setPhotoData] = useState(null);
-  const [photoFileName, setPhotoFileName] = useState('');
-  const [locationData, setLocationData] = useState('');
-  const [locationDetails, setLocationDetails] = useState(null);
+// Keeps an in-progress complaint alive if this screen remounts, e.g. when the
+// window crosses the desktop/mobile breakpoint or the citizen taps another tab
+// and comes back. Cleared once the complaint is submitted.
+let sessionCache = null;
 
-  // Sub-page temporary editing state
+const SpeechRecognitionImpl =
+  typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
+
+const LANGUAGES = [
+  { id: 'en-IN', label: 'English' },
+  { id: 'ta-IN', label: 'தமிழ் (Tamil)' }
+];
+
+export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess, onRequireLogin }) {
+  const { isLoggedIn, isMock } = useAppState();
+  const draft = readStore(DRAFT_KEY, null);
+  // A finished submission is only restored if the screen remounted instantly
+  // (layout switch); otherwise "File a Complaint" starts a fresh form.
+  if (sessionCache?.createdTicket && Date.now() - (sessionCache.unmountedAt || 0) > 2000) sessionCache = null;
+  const cache = sessionCache || {};
+
+  // Sub-pages: null | 'talk' | 'text' | 'photo' | 'location' | 'view-complaint' | 'askback' | 'status-view'
+  const [subPage, setSubPage] = useState(cache.subPage ?? null);
+
+  // Saved complaint inputs
+  const [voiceData, setVoiceData] = useState(cache.voiceData ?? (draft?.voiceData || ''));
+  const [audioBlob, setAudioBlob] = useState(cache.audioBlob ?? null);
+  const [textData, setTextData] = useState(cache.textData ?? (draft?.textData || ''));
+  const [photoData, setPhotoData] = useState(cache.photoData ?? null); // preview data URL
+  const [photoFile, setPhotoFile] = useState(cache.photoFile ?? null); // File/Blob to upload
+  const [photoFileName, setPhotoFileName] = useState(cache.photoFileName ?? '');
+  const [location, setLocation] = useState(cache.location ?? (draft?.location || null));
+
+  // Temporary editing state for sub-pages
+  const [language, setLanguage] = useState(draft?.language || 'en-IN');
   const [isRecording, setIsRecording] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
   const [tempVoice, setTempVoice] = useState('');
+  const [tempAudio, setTempAudio] = useState(null);
+  const [voiceNote, setVoiceNote] = useState('');
   const [tempText, setTempText] = useState('');
   const [tempPhoto, setTempPhoto] = useState(null);
+  const [tempPhotoFile, setTempPhotoFile] = useState(null);
   const [tempPhotoName, setTempPhotoName] = useState('');
 
-  // Submitted ticket state
-  const [createdTicket, setCreatedTicket] = useState(null);
+  // Analysis / submission
+  const [analysis, setAnalysis] = useState(cache.analysis ?? null);
+  const [analysisError, setAnalysisError] = useState('');
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [askbackAnswer, setAskbackAnswer] = useState('');
+  const [askbackHistory, setAskbackHistory] = useState(cache.askbackHistory ?? []);
+  const [consent, setConsent] = useState(cache.consent ?? false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+  const [createdTicket, setCreatedTicket] = useState(cache.createdTicket ?? null);
+  const [formError, setFormError] = useState('');
+  const [draftSaved, setDraftSaved] = useState(false);
+
+  // Device errors
   const [micError, setMicError] = useState('');
   const [cameraError, setCameraError] = useState('');
   const [isCameraOpen, setIsCameraOpen] = useState(false);
@@ -52,23 +101,95 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess }) {
 
   const audioStreamRef = useRef(null);
   const mediaRecorderRef = useRef(null);
+  const audioChunksRef = useRef([]);
+  const recognitionRef = useRef(null);
+  const liveTranscriptRef = useRef('');
   const recordingTimeoutRef = useRef(null);
   const videoRef = useRef(null);
   const cameraStreamRef = useRef(null);
   const fileInputRef = useRef(null);
 
-  // Checkmark indicators (active ONLY when user enters/confirms data)
   const isTalkDone = Boolean(voiceData);
   const isTextDone = Boolean(textData);
   const isPhotoDone = Boolean(photoData);
-  const isLocationDone = Boolean(locationData);
-
-  const completedCount = (isTalkDone ? 1 : 0) + (isTextDone ? 1 : 0) + (isPhotoDone ? 1 : 0) + (isLocationDone ? 1 : 0);
+  const isLocationDone = Boolean(location?.isConfirmed);
+  const completedCount = [isTalkDone, isTextDone, isPhotoDone, isLocationDone].filter(Boolean).length;
   const progressPercent = (completedCount / 4) * 100;
 
+  const complaintText = [textData, voiceData].filter(Boolean).join('\n\n');
+
+  // Any change to the inputs makes an earlier analysis stale.
+  const firstRun = useRef(true);
+  useEffect(() => {
+    if (firstRun.current) {
+      firstRun.current = false;
+      return;
+    }
+    setAnalysis(null);
+    setAskbackHistory([]);
+  }, [voiceData, textData, location?.lat, location?.lng, location?.address]);
+
+  // Mirror the in-progress complaint into the session cache.
+  useEffect(() => {
+    sessionCache = {
+      subPage: ['talk', 'text', 'photo'].includes(subPage) ? null : subPage,
+      voiceData, audioBlob, textData, photoData, photoFile, photoFileName,
+      location, analysis, askbackHistory, consent, createdTicket
+    };
+  });
+
+  useEffect(
+    () => () => {
+      if (sessionCache) sessionCache.unmountedAt = Date.now();
+    },
+    []
+  );
+
+  const leave = () => {
+    if (createdTicket) sessionCache = null;
+    onBackToHome();
+  };
+
+  // ------------------------------------------------------------------
+  // Voice: record audio, transcribe, let the citizen correct it
+  // ------------------------------------------------------------------
   const stopAudioStream = () => {
-    audioStreamRef.current?.getTracks().forEach(track => track.stop());
+    audioStreamRef.current?.getTracks().forEach((track) => track.stop());
     audioStreamRef.current = null;
+  };
+
+  const finishRecording = async () => {
+    stopAudioStream();
+    const blob = audioChunksRef.current.length
+      ? new Blob(audioChunksRef.current, { type: mediaRecorderRef.current?.mimeType || 'audio/webm' })
+      : null;
+    mediaRecorderRef.current = null;
+    setTempAudio(blob);
+
+    const browserText = liveTranscriptRef.current.trim();
+    if (!isMock && blob) {
+      setIsTranscribing(true);
+      try {
+        const media = await api.uploadMedia(blob, 'audio', 'voice-complaint.webm');
+        const result = await api.transcribe(media.id, language);
+        setTempVoice(result.transcript || browserText);
+        setVoiceNote(result.transcript ? '' : 'We could not make out the words. Please type what you said below.');
+      } catch (error) {
+        setTempVoice(browserText);
+        setVoiceNote(error.message || 'Transcription failed. Please type what you said below.');
+      } finally {
+        setIsTranscribing(false);
+      }
+    } else {
+      setTempVoice(browserText);
+      setVoiceNote(
+        browserText
+          ? 'Transcribed by your browser’s speech recognition. Please check it.'
+          : SpeechRecognitionImpl
+            ? 'No words were picked up. Try again closer to the mic, or type below.'
+            : 'This browser cannot transcribe speech in demo mode. Please type what you said below.'
+      );
+    }
   };
 
   const stopRecording = () => {
@@ -76,47 +197,64 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess }) {
       clearTimeout(recordingTimeoutRef.current);
       recordingTimeoutRef.current = null;
     }
-
-    const recorder = mediaRecorderRef.current;
-    if (recorder && recorder.state !== 'inactive') {
-      recorder.stop();
-    } else {
-      stopAudioStream();
-      setTempVoice('Audio captured successfully. Add any extra details in the Text step if needed.');
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      /* already stopped */
     }
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') recorder.stop();
+    else finishRecording();
     setIsRecording(false);
   };
 
-  // Request microphone access only after the user presses the record button.
   const handleToggleRecord = async () => {
     if (isRecording) {
       stopRecording();
       return;
     }
-
     setMicError('');
+    setVoiceNote('');
     if (!navigator.mediaDevices?.getUserMedia) {
-      setMicError('Microphone access is not available in this browser. You can add details using the Text step instead.');
+      setMicError('Microphone access is not available in this browser. You can type your complaint in the Text step instead.');
       return;
     }
-
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       audioStreamRef.current = stream;
+      audioChunksRef.current = [];
+      liveTranscriptRef.current = '';
 
       if (typeof MediaRecorder !== 'undefined') {
         const recorder = new MediaRecorder(stream);
-        recorder.onstop = () => {
-          stopAudioStream();
-          mediaRecorderRef.current = null;
-          setTempVoice('Audio captured successfully. Add any extra details in the Text step if needed.');
-        };
+        recorder.ondataavailable = (e) => e.data.size && audioChunksRef.current.push(e.data);
+        recorder.onstop = finishRecording;
         recorder.start();
         mediaRecorderRef.current = recorder;
       }
 
+      // Live transcript preview from the browser (Chrome/Edge support en-IN and ta-IN).
+      if (SpeechRecognitionImpl) {
+        const rec = new SpeechRecognitionImpl();
+        rec.lang = language;
+        rec.continuous = true;
+        rec.interimResults = false;
+        rec.onresult = (event) => {
+          for (let i = event.resultIndex; i < event.results.length; i += 1) {
+            if (event.results[i].isFinal) liveTranscriptRef.current += `${event.results[i][0].transcript} `;
+          }
+        };
+        rec.onerror = () => {};
+        try {
+          rec.start();
+          recognitionRef.current = rec;
+        } catch {
+          recognitionRef.current = null;
+        }
+      }
+
       setIsRecording(true);
-      recordingTimeoutRef.current = setTimeout(stopRecording, 30000);
+      recordingTimeoutRef.current = setTimeout(stopRecording, 60000);
     } catch (error) {
       setIsRecording(false);
       stopAudioStream();
@@ -128,8 +266,11 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess }) {
     }
   };
 
+  // ------------------------------------------------------------------
+  // Photo
+  // ------------------------------------------------------------------
   const stopCameraStream = () => {
-    cameraStreamRef.current?.getTracks().forEach(track => track.stop());
+    cameraStreamRef.current?.getTracks().forEach((track) => track.stop());
     cameraStreamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
   };
@@ -140,13 +281,9 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess }) {
       setCameraError('Camera access is not available in this browser. Please upload a photo from your device instead.');
       return;
     }
-
     setIsCameraStarting(true);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: 'environment' } },
-        audio: false
-      });
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
       cameraStreamRef.current = stream;
       setIsCameraOpen(true);
       setIsCameraStarting(false);
@@ -175,13 +312,14 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess }) {
       setCameraError('The camera is still starting. Please wait a moment and try again.');
       return;
     }
-
     const canvas = document.createElement('canvas');
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
     canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+    const name = `camera-capture-${new Date().toISOString().slice(0, 10)}.jpg`;
     setTempPhoto(canvas.toDataURL('image/jpeg', 0.88));
-    setTempPhotoName(`camera-capture-${new Date().toISOString().slice(0, 10)}.jpg`);
+    canvas.toBlob((blob) => setTempPhotoFile(blob), 'image/jpeg', 0.88);
+    setTempPhotoName(name);
     handleCloseCamera();
   };
 
@@ -189,17 +327,19 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess }) {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
-
-    const hasSupportedType = ['image/jpeg', 'image/png', 'image/webp'].includes(file.type)
-      || /\.(jpe?g|png|webp)$/i.test(file.name);
-    if (!hasSupportedType) {
+    const okType = ['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || /\.(jpe?g|png|webp)$/i.test(file.name);
+    if (!okType) {
       setCameraError('Please choose a JPG, PNG, or WEBP image.');
       return;
     }
-
+    if (file.size > 8 * 1024 * 1024) {
+      setCameraError('That photo is larger than 8 MB. Please choose a smaller one.');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       setTempPhoto(reader.result);
+      setTempPhotoFile(file);
       setTempPhotoName(file.name);
       setCameraError('');
     };
@@ -207,91 +347,133 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess }) {
     reader.readAsDataURL(file);
   };
 
-  useEffect(() => {
-    return () => {
+  useEffect(
+    () => () => {
       stopAudioStream();
       stopCameraStream();
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        /* ignore */
+      }
       if (recordingTimeoutRef.current) clearTimeout(recordingTimeoutRef.current);
-    };
-  }, []);
+    },
+    []
+  );
 
-  // Generate AI-Drafted Official Complaint object
-  const getAiDraftedComplaint = () => {
-    const timeString = new Date().toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric'
-    }) + ' • ' + new Date().toLocaleTimeString('en-US', {
-      hour: '2-digit',
-      minute: '2-digit'
-    });
+  // ------------------------------------------------------------------
+  // Analysis (CG-MCU) with ask-back
+  // ------------------------------------------------------------------
+  const analysisInput = () => ({
+    text: textData || null,
+    transcript: voiceData || null,
+    address: location?.address || null,
+    lat: location?.lat ?? null,
+    lng: location?.lng ?? null,
+    has_photo: Boolean(photoFile)
+  });
 
-    let subject = 'Civic Infrastructure Grievance';
-    if (voiceData.toLowerCase().includes('pothole') || textData.toLowerCase().includes('pothole')) {
-      subject = 'Urgent Action Required: Road Damage & Pothole Hazard';
-    } else if (voiceData.toLowerCase().includes('light') || textData.toLowerCase().includes('light')) {
-      subject = 'Street Lighting Infrastructure Failure';
-    } else if (voiceData || textData) {
-      subject = `Grievance: ${(voiceData || textData).slice(0, 32)}...`;
+  const runAnalysis = async () => {
+    setIsAnalyzing(true);
+    setAnalysisError('');
+    try {
+      const result = await api.analyze(analysisInput());
+      setAnalysis(result);
+      if (result.abstain) setSubPage('askback');
+    } catch (error) {
+      setAnalysisError(error.message || 'Loksha could not analyse the complaint. Please try again.');
+    } finally {
+      setIsAnalyzing(false);
     }
-
-    let officialDesc = 'Grievance submitted via Loksha Civic Assistant.';
-    if (voiceData && textData) {
-      officialDesc = `Primary Voice Report: "${voiceData}"\n\nAdditional Citizen Details: "${textData}"`;
-    } else if (voiceData) {
-      officialDesc = `Voice Recording Transcript: "${voiceData}"`;
-    } else if (textData) {
-      officialDesc = `Citizen Written Statement: "${textData}"`;
-    }
-
-    return {
-      draftId: `LK-DRAFT-${Math.floor(6000 + Math.random() * 3000)}`,
-      date: timeString,
-      subject,
-      officialDesc,
-      location: locationData || 'Not provided',
-      photo: photoData,
-      photoName: photoFileName,
-      voice: voiceData,
-      text: textData,
-      ward: locationData ? 'Ward 112 Public Works' : 'Not specified',
-      locationDetails
-    };
   };
 
-  // Actions
+  const goToReview = () => {
+    setFormError('');
+    if (!complaintText.trim()) {
+      setFormError('Describe the problem first: record it in Talk or type it in Text.');
+      return;
+    }
+    if (!isLocationDone) {
+      setFormError('Add the location so the complaint reaches the right ward.');
+      return;
+    }
+    setSubPage('view-complaint');
+    if (!analysis || analysis.abstain) runAnalysis();
+  };
+
+  const submitAskback = async (answer) => {
+    const value = (answer || askbackAnswer).trim();
+    if (!value || !analysis) return;
+    setIsAnalyzing(true);
+    setAnalysisError('');
+    try {
+      const result = await api.answerAskback(analysis.analysis_id, value);
+      setAskbackHistory((h) => [...h, { question: analysis.question, answer: value }]);
+      setAskbackAnswer('');
+      setAnalysis(result);
+      setSubPage(result.abstain ? 'askback' : 'view-complaint');
+    } catch (error) {
+      setAnalysisError(error.message || 'Could not use that answer. Please try again.');
+    } finally {
+      setIsAnalyzing(false);
+    }
+  };
+
+  // ------------------------------------------------------------------
+  // Draft + submit
+  // ------------------------------------------------------------------
   const handleSaveDraft = () => {
-    setSubPage('view-complaint');
+    writeStore(DRAFT_KEY, { voiceData, textData, location, language, savedAt: new Date().toISOString() });
+    setDraftSaved(true);
+    setTimeout(() => setDraftSaved(false), 2500);
   };
 
-  const handleViewComplaint = () => {
-    setSubPage('view-complaint');
-  };
+  const handleSubmit = async () => {
+    setSubmitError('');
+    if (!isLoggedIn) {
+      setSubmitError('Please log in with your mobile number to submit. Your complaint stays here.');
+      handleSaveDraft();
+      return;
+    }
+    if (!consent) {
+      setSubmitError('Please tick the consent box to submit.');
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      const media = [];
+      if (photoFile) media.push(await api.uploadMedia(photoFile, 'photo', photoFileName || 'photo.jpg'));
+      if (audioBlob && !isMock) media.push(await api.uploadMedia(audioBlob, 'audio', 'voice-complaint.webm'));
 
-  const handleSaveAndSubmit = () => {
-    const ticketId = `LK-${Math.floor(7000 + Math.random() * 2000)}`;
-    const ticket = {
-      id: ticketId,
-      title: getAiDraftedComplaint().subject,
-      status: 'In Progress',
-      statusType: 'in-progress',
-      time: 'Just now',
-      category: 'Civic Grievance (AI-Routed)',
-      description: voiceData || textData || 'Complaint submitted with visual/location evidence.',
-      location: locationData || 'Confirmed Location'
-    };
-    setCreatedTicket(ticket);
-    if (onSubmitSuccess) onSubmitSuccess(ticket);
-    setSubPage('status-view');
+      const ticket = await api.submitComplaint({
+        analysis_id: analysis?.analysis_id || null,
+        analysis, // used only by the simulator
+        text: textData || null,
+        transcript: voiceData || null,
+        address: location?.address || null,
+        lat: location?.lat ?? null,
+        lng: location?.lng ?? null,
+        media_ids: media.map((m) => m.id),
+        media,
+        askback: askbackHistory,
+        consent: true
+      });
+      setCreatedTicket(ticket);
+      writeStore(DRAFT_KEY, null);
+      onSubmitSuccess?.(ticket);
+      setSubPage('status-view');
+    } catch (error) {
+      setSubmitError(error.message || 'Submission failed. Please try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
-
-  const aiDraft = getAiDraftedComplaint();
 
   const complaintFlowSections = [
-    { id: 'talk', label: 'Talk' },
-    { id: 'text', label: 'Text' },
-    { id: 'photo', label: 'Photo' },
-    { id: 'location', label: 'Location' }
+    { id: 'talk', label: 'Talk', done: isTalkDone },
+    { id: 'text', label: 'Text', done: isTextDone },
+    { id: 'photo', label: 'Photo', done: isPhotoDone },
+    { id: 'location', label: 'Location', done: isLocationDone }
   ];
 
   const ComplaintFlowNav = ({ active }) => (
@@ -303,37 +485,47 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess }) {
       >
         Overview
       </button>
-      {complaintFlowSections.map(section => (
+      {complaintFlowSections.map((section) => (
         <button
           type="button"
           key={section.id}
           className={`complaint-flow-nav-item ${active === section.id ? 'active' : ''}`}
-          onClick={() => setSubPage(section.id)}
+          onClick={() => openSection(section.id)}
         >
           {section.label}
-          {(
-            (section.id === 'talk' && isTalkDone) ||
-            (section.id === 'text' && isTextDone) ||
-            (section.id === 'photo' && isPhotoDone) ||
-            (section.id === 'location' && isLocationDone)
-          ) && <Check size={14} aria-label="Completed" />}
+          {section.done && <Check size={14} aria-label="Completed" />}
         </button>
       ))}
     </nav>
   );
 
-  // ----------------------------------------------------
-  // SUB-PAGE: FULL-SCREEN LOCATION PAGE (3 Ways)
-  // ----------------------------------------------------
+  const openSection = (id) => {
+    if (id === 'talk') {
+      setTempVoice(voiceData);
+      setTempAudio(audioBlob);
+      setVoiceNote('');
+    }
+    if (id === 'text') setTempText(textData);
+    if (id === 'photo') {
+      setTempPhoto(photoData);
+      setTempPhotoFile(photoFile);
+      setTempPhotoName(photoFileName);
+    }
+    setSubPage(id);
+  };
+
+  // ==================================================================
+  // LOCATION
+  // ==================================================================
   if (subPage === 'location') {
     return (
       <div className="complaint-location-shell">
         <ComplaintFlowNav active="location" />
         <LocationPage
-          initialLocation={locationData}
-          onSaveLocation={(locData) => {
-            setLocationData(locData.address);
-            setLocationDetails(locData);
+          initialLocation={location}
+          onSaveLocation={(loc) => {
+            setLocation(loc);
+            setFormError('');
             setSubPage(null);
           }}
           onBack={() => setSubPage(null)}
@@ -342,10 +534,87 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess }) {
     );
   }
 
-  // ----------------------------------------------------
-  // SUB-PAGE: FULL-SCREEN COMPLAINT VIEW PAGE (Official Format)
-  // ----------------------------------------------------
+  // ==================================================================
+  // ASK-BACK (one targeted clarifying question)
+  // ==================================================================
+  if (subPage === 'askback' && analysis?.abstain) {
+    return (
+      <div className="file-complaint-page subpage-view">
+        <ComplaintFlowNav active="askback" />
+        <div className="top-nav-bar">
+          <button className="back-btn" onClick={() => setSubPage(null)}>
+            <ChevronLeft size={20} />
+          </button>
+          <span className="nav-page-title">One quick question</span>
+          <div style={{ width: 38 }}></div>
+        </div>
+
+        <div className="subpage-body">
+          <div className="subpage-header">
+            <div className="subpage-icon-badge text">
+              <HelpCircle size={24} />
+            </div>
+            <h2>Loksha needs one detail</h2>
+            <p>Rather than guess, Loksha asks when it isn’t sure. Your answer sends the complaint to the right team.</p>
+            <SimulatedTag show={analysis.simulated} />
+          </div>
+
+          <div className="lk-askback-card">
+            <p className="lk-askback-question">{analysis.question}</p>
+            <div className="lk-askback-options">
+              {(analysis.options || []).map((opt) => (
+                <button
+                  type="button"
+                  key={opt.value}
+                  className="lk-askback-option"
+                  disabled={isAnalyzing}
+                  onClick={() => submitAskback(opt.value)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <form
+              className="lk-askback-free"
+              onSubmit={(e) => {
+                e.preventDefault();
+                submitAskback();
+              }}
+            >
+              <input
+                className="form-input"
+                placeholder="Or answer in your own words…"
+                value={askbackAnswer}
+                onChange={(e) => setAskbackAnswer(e.target.value)}
+              />
+              <button type="submit" className="chat-send-btn" disabled={isAnalyzing || !askbackAnswer.trim()} aria-label="Send answer">
+                {isAnalyzing ? <Loader2 size={16} className="lk-spin" /> : <Send size={16} />}
+              </button>
+            </form>
+          </div>
+
+          {analysisError && (
+            <div className="permission-message error" role="alert">
+              <AlertCircle size={17} />
+              <span>{analysisError}</span>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // ==================================================================
+  // REVIEW: official complaint view + consent + submit
+  // ==================================================================
   if (subPage === 'view-complaint') {
+    const ready = analysis && !analysis.abstain;
+    const loc = analysis?.location || {};
+    const ward = loc.ward ?? location?.ward;
+    const zone = loc.zone ?? location?.zone;
+    const wardText = ward ? `Ward ${ward}${zone ? ` · ${zone}` : ''}` : zone || null;
+    const locationUnresolved = loc.status === 'unresolved' || loc.status === 'outside';
+
     return (
       <div className="file-complaint-page full-complaint-view-screen">
         <ComplaintFlowNav active="view-complaint" />
@@ -353,7 +622,7 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess }) {
           <button className="back-btn" onClick={() => setSubPage(null)}>
             <ChevronLeft size={20} />
           </button>
-          <span className="nav-page-title">Official Complaint View</span>
+          <span className="nav-page-title">Review Complaint</span>
           <div style={{ width: 38 }}></div>
         </div>
 
@@ -362,7 +631,7 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess }) {
             <div className="document-header-topline">
               <div>
                 <span className="document-eyebrow">Citizen submission</span>
-                <span className="doc-draft-id">{aiDraft.draftId}</span>
+                <span className="doc-draft-id">Draft · not yet submitted</span>
               </div>
               <span className="status-pill draft">
                 <span className="status-dot"></span> Draft
@@ -370,35 +639,72 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess }) {
             </div>
             <div className="document-header-title-row">
               <div>
-                <h1 className="doc-subject-title">Official Complaint View</h1>
-                <p className="document-header-subtitle">Review the details before sending this grievance to the responsible authority.</p>
+                <h1 className="doc-subject-title">Review your complaint</h1>
+                <p className="document-header-subtitle">Check the details before sending this grievance to the responsible office.</p>
               </div>
               <span className="ai-verified-tag">
-                <Sparkles size={13} /> Loksha AI Drafted
+                <Sparkles size={13} /> Prepared by Loksha
               </span>
             </div>
           </div>
 
-          <section className="doc-section-card">
-            <div className="doc-section-heading">
-              <span className="doc-section-number">01</span>
-              <div>
-                <span className="doc-section-label">Subject</span>
-                <p className="doc-section-hint">Official complaint title</p>
-              </div>
+          {isAnalyzing && (
+            <div className="lk-analyzing">
+              <Loader2 size={18} className="lk-spin" />
+              <span>Loksha is reading your complaint…</span>
             </div>
-            <h2 className="doc-content-title">{aiDraft.subject}</h2>
-          </section>
+          )}
+
+          {analysisError && (
+            <div className="permission-message error" role="alert">
+              <AlertCircle size={17} />
+              <span>{analysisError}</span>
+              <button type="button" onClick={runAnalysis}>Try again</button>
+            </div>
+          )}
+
+          {ready && (
+            <section className="doc-section-card">
+              <div className="doc-section-heading">
+                <span className="doc-section-number">01</span>
+                <div>
+                  <span className="doc-section-label">Subject & category</span>
+                  <p className="doc-section-hint">Suggested by Loksha from your description</p>
+                </div>
+                <SimulatedTag show={analysis.simulated} />
+              </div>
+              <h2 className="doc-content-title">{analysis.title}</h2>
+              <div className="lk-chip-row">
+                <span className="lk-chip"><Tag size={13} /> {analysis.category}</span>
+                <span className="lk-chip">{Math.round(analysis.confidence * 100)}% confidence</span>
+                {analysis.severity && (
+                  <span className={`lk-chip sev-${analysis.severity.level}`}>
+                    <Gauge size={13} /> Severity: {analysis.severity.level}
+                  </span>
+                )}
+              </div>
+              {askbackHistory.length > 0 && (
+                <p className="doc-section-hint" style={{ marginTop: 10 }}>
+                  You clarified: “{askbackHistory[askbackHistory.length - 1].answer}”
+                </p>
+              )}
+            </section>
+          )}
 
           <section className="doc-section-card">
             <div className="doc-section-heading">
               <span className="doc-section-number">02</span>
               <div>
                 <span className="doc-section-label">Description</span>
-                <p className="doc-section-hint">Statement prepared from your inputs</p>
+                <p className="doc-section-hint">In your own words</p>
               </div>
             </div>
-            <p className="doc-text-body">{aiDraft.officialDesc}</p>
+            {textData && <p className="doc-text-body">{textData}</p>}
+            {voiceData && (
+              <p className="doc-text-body">
+                <strong>Voice (transcribed):</strong> {voiceData}
+              </p>
+            )}
           </section>
 
           <section className="doc-section-card">
@@ -406,37 +712,31 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess }) {
               <span className="doc-section-number">03</span>
               <div>
                 <span className="doc-section-label">Location</span>
-                <p className="doc-section-hint">Where the issue was reported</p>
+                <p className="doc-section-hint">Where the issue is</p>
               </div>
             </div>
             <div className="doc-detail-grid">
               <div className="doc-detail-item wide">
                 <span className="doc-detail-label">Address</span>
-                <strong><MapPin size={15} /> {aiDraft.location}</strong>
+                <strong><MapPin size={15} /> {location?.address || 'Not provided'}</strong>
               </div>
               <div className="doc-detail-item">
-                <span className="doc-detail-label">Ward / area</span>
-                <strong>{aiDraft.ward}</strong>
+                <span className="doc-detail-label">GCC ward / zone</span>
+                <strong>{wardText || 'Looked up after submission'}</strong>
               </div>
-              {aiDraft.locationDetails?.lat !== null && aiDraft.locationDetails?.lat !== undefined && (
+              {location?.lat != null && (
                 <div className="doc-detail-item">
                   <span className="doc-detail-label">GPS coordinates</span>
-                  <strong>
-                    {aiDraft.locationDetails.lat.toFixed(6)}, {aiDraft.locationDetails.lng.toFixed(6)}
-                  </strong>
+                  <strong>{location.lat.toFixed(6)}, {location.lng.toFixed(6)}</strong>
                 </div>
               )}
             </div>
-            {aiDraft.locationDetails?.mapPreview ? (
-              <div className="document-map-preview">
-                <div className="document-map-grid"></div>
-                <div className="document-map-road road-one"></div>
-                <div className="document-map-road road-two"></div>
-                <MapPin size={26} className="document-map-pin" />
-                <span>Map preview captured during location selection</span>
+            {locationUnresolved && (
+              <div className="permission-message error" role="alert" style={{ marginTop: 12 }}>
+                <AlertCircle size={17} />
+                <span>Loksha couldn’t place this inside a GCC ward. Please pin the exact spot on the map.</span>
+                <button type="button" onClick={() => setSubPage('location')}>Pin on map</button>
               </div>
-            ) : (
-              <p className="doc-empty-text inline-empty">Map preview not available for this location.</p>
             )}
           </section>
 
@@ -444,20 +744,20 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess }) {
             <div className="doc-section-heading">
               <span className="doc-section-number">04</span>
               <div>
-                <span className="doc-section-label">Photo Evidence</span>
-                <p className="doc-section-hint">Files attached to support the report</p>
+                <span className="doc-section-label">Photo evidence</span>
+                <p className="doc-section-hint">Helps officers verify the issue</p>
               </div>
             </div>
-            {aiDraft.photo ? (
+            {photoData ? (
               <div className="document-evidence-grid">
                 <div className="document-evidence-card">
-                  <img src={aiDraft.photo} alt="Complaint evidence" className="doc-img" />
+                  <img src={photoData} alt="Complaint evidence" className="doc-img" />
                   <span className="photo-attached-tag">Evidence attached</span>
-                  {aiDraft.photoName && <span className="document-evidence-name">{aiDraft.photoName}</span>}
+                  {photoFileName && <span className="document-evidence-name">{photoFileName}</span>}
                 </div>
               </div>
             ) : (
-              <p className="doc-empty-text inline-empty">No evidence attached</p>
+              <p className="doc-empty-text inline-empty">No photo attached</p>
             )}
           </section>
 
@@ -465,54 +765,82 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess }) {
             <div className="doc-section-heading">
               <span className="doc-section-number">05</span>
               <div>
-                <span className="doc-section-label">Responsible Department / Authority</span>
-                <p className="doc-section-hint">Suggested routing destination</p>
+                <span className="doc-section-label">Responsible office</span>
+                <p className="doc-section-hint">From the official GCC office table</p>
               </div>
             </div>
             <div className="department-callout">
               <div className="department-icon"><Building2 size={20} /></div>
               <div>
-                <strong>{aiDraft.ward}</strong>
-                <span>Assigned based on the complaint location and category.</span>
+                <strong>{loc.office || 'Assigned after submission'}</strong>
+                <span>
+                  {loc.office
+                    ? 'Based on the category and your GCC zone.'
+                    : 'Loksha only names an office from official records. It never guesses.'}
+                </span>
               </div>
             </div>
           </section>
 
+          <label className="lk-consent">
+            <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
+            <span>
+              <ShieldCheck size={15} /> I confirm these details are true, and I agree that Loksha may share this complaint, its
+              photo and location with the Greater Chennai Corporation to resolve it. My phone number is shared only with
+              the officials handling it.
+            </span>
+          </label>
+
           <div className="document-submission-meta">
             <Calendar size={16} />
             <div>
-              <span>Prepared date and time</span>
-              <strong>{aiDraft.date}</strong>
+              <span>Prepared on</span>
+              <strong>{new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}</strong>
             </div>
           </div>
+
+          {submitError && (
+            <div className="permission-message error" role="alert">
+              <AlertCircle size={17} />
+              <span>{submitError}</span>
+              {!isLoggedIn && onRequireLogin && (
+                <button type="button" onClick={onRequireLogin}>
+                  <LogIn size={14} /> Log in
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="file-complaint-footer document-action-footer">
           <button className="secondary-outline-btn document-edit-btn" onClick={() => setSubPage(null)}>
             <Edit3 size={16} />
-            Edit Complaint Inputs
+            Edit Inputs
           </button>
-          <button className="primary-btn document-submit-btn" onClick={handleSaveAndSubmit}>
-            <Send size={18} />
-            <span>Submit Official Complaint</span>
+          <button
+            className="primary-btn document-submit-btn"
+            onClick={handleSubmit}
+            disabled={!ready || isSubmitting || locationUnresolved}
+          >
+            {isSubmitting ? <Loader2 size={18} className="lk-spin" /> : <Send size={18} />}
+            <span>{isSubmitting ? 'Submitting…' : 'Submit Complaint'}</span>
           </button>
         </div>
       </div>
     );
   }
 
-  // ----------------------------------------------------
-  // SUB-PAGE: COMPLAINT STATUS DETAILS PAGE
-  // ----------------------------------------------------
+  // ==================================================================
+  // SUBMITTED
+  // ==================================================================
   if (subPage === 'status-view' && createdTicket) {
     return (
       <div className="file-complaint-page">
-        <ComplaintFlowNav active="status-view" />
         <div className="top-nav-bar">
-          <button className="back-btn" onClick={onBackToHome}>
+          <button className="back-btn" onClick={leave}>
             <ChevronLeft size={20} />
           </button>
-          <span className="nav-page-title">Complaint Status</span>
+          <span className="nav-page-title">Complaint Submitted</span>
           <div style={{ width: 38 }}></div>
         </div>
 
@@ -520,24 +848,25 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess }) {
           <div className="success-badge-icon">
             <CheckCircle2 size={44} color="#10B981" />
           </div>
-          <h2 className="success-title">Submitted Successfully!</h2>
+          <h2 className="success-title">Submitted successfully</h2>
           <p className="success-subtitle">
-            Complaint <strong>#{createdTicket.id}</strong> has been registered and dispatched for processing.
+            Your grievance ID is <strong>{createdTicket.id}</strong>. Keep it to track progress.
           </p>
 
           <div className="ticket-summary-card">
             <div className="ticket-header-row">
               <span className="ticket-id-tag">#{createdTicket.id}</span>
-              <span className="status-pill in-progress">
-                <span className="status-dot"></span> In Progress
-              </span>
+              <StatusPill status={createdTicket.status} />
             </div>
             <h3 className="ticket-title">{createdTicket.title}</h3>
-            <p className="ticket-cat">{createdTicket.category}</p>
-            <p className="ticket-loc">📍 {createdTicket.location}</p>
+            <p className="ticket-cat">
+              {createdTicket.category} <SimulatedTag show={createdTicket.simulated} />
+            </p>
+            <p className="ticket-loc">📍 {createdTicket.address || 'Location provided'}</p>
+            <StatusTimeline complaint={createdTicket} />
           </div>
 
-          <button className="primary-btn" onClick={onBackToHome} style={{ borderRadius: '28px', padding: '16px' }}>
+          <button className="primary-btn" onClick={leave} style={{ borderRadius: '28px', padding: '16px' }}>
             Return to Home
           </button>
         </div>
@@ -545,9 +874,9 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess }) {
     );
   }
 
-  // ----------------------------------------------------
-  // SUB-PAGES FOR TALK, TEXT, PHOTO
-  // ----------------------------------------------------
+  // ==================================================================
+  // TALK
+  // ==================================================================
   if (subPage === 'talk') {
     return (
       <div className="file-complaint-page subpage-view">
@@ -569,14 +898,30 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess }) {
             <p>Tap the mic button to describe what needs fixing. Loksha will turn your words into a clear complaint.</p>
           </div>
 
+          <div className="lk-lang-toggle" role="radiogroup" aria-label="Language you will speak">
+            {LANGUAGES.map((l) => (
+              <button
+                type="button"
+                key={l.id}
+                role="radio"
+                aria-checked={language === l.id}
+                className={language === l.id ? 'active' : ''}
+                disabled={isRecording}
+                onClick={() => setLanguage(l.id)}
+              >
+                {l.label}
+              </button>
+            ))}
+          </div>
+
           <div className="mic-recorder-zone">
-            <button 
+            <button
               className={`giant-mic-btn ${isRecording ? 'recording' : ''}`}
               onClick={handleToggleRecord}
+              disabled={isTranscribing}
             >
               {isRecording ? <StopCircle size={36} /> : <Mic size={36} />}
             </button>
-
             {isRecording && (
               <div className="audio-wave-container" style={{ width: '200px', margin: '20px auto 0 auto' }}>
                 <div className="bar bar1"></div>
@@ -586,9 +931,14 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess }) {
                 <div className="bar bar5"></div>
               </div>
             )}
-
             <span className="mic-hint-text">
-              {isRecording ? 'Listening... Tap to stop' : (tempVoice ? 'Tap mic to re-record' : 'Tap mic to start recording')}
+              {isTranscribing
+                ? 'Transcribing…'
+                : isRecording
+                  ? 'Listening… Tap to stop'
+                  : tempAudio || tempVoice
+                    ? 'Tap mic to re-record'
+                    : 'Tap mic to start recording'}
             </span>
           </div>
 
@@ -600,20 +950,33 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess }) {
             </div>
           )}
 
-          {tempVoice && !isRecording && (
+          {!isRecording && (tempAudio || tempVoice || voiceNote) && (
             <div className="transcript-card">
-              <span className="transcript-label">Recording ready:</span>
-              <p>"{tempVoice}"</p>
+              <span className="transcript-label">
+                What Loksha heard. Correct anything that is wrong
+                {isMock && <SimulatedTag show label="Demo" />}
+              </span>
+              {voiceNote && <p className="lk-voice-note">{voiceNote}</p>}
+              <textarea
+                className="form-textarea"
+                rows="4"
+                value={tempVoice}
+                onChange={(e) => setTempVoice(e.target.value)}
+                placeholder="Type or correct what you said…"
+                style={{ borderRadius: '14px', padding: '12px', fontSize: '14px', background: '#FFFFFF', width: '100%' }}
+              />
             </div>
           )}
         </div>
 
         <div className="file-complaint-footer">
-          <button 
+          <button
             className="primary-btn"
             style={{ borderRadius: '28px', padding: '16px' }}
+            disabled={isRecording || isTranscribing || !tempVoice.trim()}
             onClick={() => {
-              setVoiceData(tempVoice);
+              setVoiceData(tempVoice.trim());
+              setAudioBlob(tempAudio);
               setSubPage(null);
             }}
           >
@@ -624,6 +987,9 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess }) {
     );
   }
 
+  // ==================================================================
+  // TEXT
+  // ==================================================================
   if (subPage === 'text') {
     return (
       <div className="file-complaint-page subpage-view">
@@ -641,28 +1007,31 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess }) {
             <div className="subpage-icon-badge text">
               <Edit3 size={24} />
             </div>
-            <h2>Written Details (Optional)</h2>
-            <p>Type any additional notes, reference numbers, or details about the issue.</p>
+            <h2>Written details</h2>
+            <p>Describe the problem in English, Tamil or Tanglish: what it is, a nearby landmark, and how long it has been there.</p>
           </div>
 
           <div className="form-group" style={{ width: '100%', marginTop: '16px' }}>
-            <textarea 
-              className="form-textarea" 
+            <textarea
+              className="form-textarea"
               rows="5"
-              placeholder="Type details here..."
+              maxLength={2000}
+              placeholder="e.g. Huge pothole near the bus stop on the main road in Ambattur, there for several days"
               value={tempText}
               onChange={(e) => setTempText(e.target.value)}
               style={{ borderRadius: '16px', padding: '16px', fontSize: '14px', background: '#FFFFFF' }}
             />
+            <span className="lk-char-count">{tempText.length}/2000</span>
           </div>
         </div>
 
         <div className="file-complaint-footer">
-          <button 
+          <button
             className="primary-btn"
             style={{ borderRadius: '28px', padding: '16px' }}
             onClick={() => {
-              setTextData(tempText);
+              setTextData(tempText.trim());
+              setFormError('');
               setSubPage(null);
             }}
           >
@@ -673,6 +1042,9 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess }) {
     );
   }
 
+  // ==================================================================
+  // PHOTO
+  // ==================================================================
   if (subPage === 'photo') {
     return (
       <div className="file-complaint-page subpage-view">
@@ -730,6 +1102,7 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess }) {
                   className="delete-photo-btn"
                   onClick={() => {
                     setTempPhoto(null);
+                    setTempPhotoFile(null);
                     setTempPhotoName('');
                   }}
                 >
@@ -770,11 +1143,12 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess }) {
         </div>
 
         <div className="file-complaint-footer">
-          <button 
+          <button
             className="primary-btn"
             style={{ borderRadius: '28px', padding: '16px' }}
             onClick={() => {
               setPhotoData(tempPhoto);
+              setPhotoFile(tempPhotoFile);
               setPhotoFileName(tempPhotoName);
               setSubPage(null);
             }}
@@ -786,14 +1160,27 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess }) {
     );
   }
 
-  // ----------------------------------------------------
-  // MAIN FULL-SCREEN "FILE A COMPLAINT" PAGE
-  // ----------------------------------------------------
+  // ==================================================================
+  // OVERVIEW
+  // ==================================================================
+  const cards = [
+    { id: 'talk', title: 'Talk', sub: 'Describe the issue', icon: Mic, cls: 'voice', done: isTalkDone },
+    { id: 'text', title: 'Text', sub: 'Type the details', icon: Edit3, cls: 'text', done: isTextDone },
+    { id: 'photo', title: 'Photo', sub: 'Add evidence', icon: Camera, cls: 'photo', done: isPhotoDone, optional: true },
+    {
+      id: 'location',
+      title: 'Location',
+      sub: isLocationDone ? 'Location confirmed' : 'Required',
+      icon: MapPin,
+      cls: 'location',
+      done: isLocationDone
+    }
+  ];
+
   return (
     <div className="file-complaint-page main-options-screen">
       <ComplaintFlowNav />
-      
-      {/* Top Navigation Bar */}
+
       <div className="top-nav-bar">
         <button className="back-btn" onClick={onBackToHome} title="Back to Home">
           <ChevronLeft size={20} />
@@ -802,161 +1189,83 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess }) {
         <div style={{ width: 38 }}></div>
       </div>
 
-      {/* Scrollable Main Content Container */}
       <div className="file-complaint-scroll-content">
-        
-        {/* Title & Subtitle */}
         <div className="page-header-group">
           <h1 className="page-main-title">File a Complaint</h1>
-          <p className="page-subtitle">
-            Tell Loksha what happened. We'll help you report it.
-          </p>
+          <p className="page-subtitle">Talk <em>or</em> type what happened, then confirm the location. A photo helps.</p>
         </div>
 
-        {/* Clean Progress Bar ONLY (NO text labels) */}
         <div className="clean-progress-bar-container">
           <div className="progress-track">
-            <div 
-              className="progress-fill" 
-              style={{ width: `${Math.max(progressPercent, 5)}%` }}
-            ></div>
+            <div className="progress-fill" style={{ width: `${Math.max(progressPercent, 5)}%` }}></div>
           </div>
         </div>
 
-        {/* 4 Clean Options Grid */}
         <div className="equally-sized-options-grid">
-
-          {/* Option 1: 🎤 Talk */}
-          <button
-            type="button"
-            className={`option-equal-card ${isTalkDone ? 'completed' : ''}`}
-            onClick={() => {
-              setTempVoice(voiceData);
-              setSubPage('talk');
-            }}
-          >
-            {isTalkDone && (
-              <div className="check-badge">
-                <Check size={13} color="#FFFFFF" strokeWidth={3} />
+          {cards.map(({ id, title, sub, icon: Icon, cls, done, optional }) => (
+            <button type="button" key={id} className={`option-equal-card ${done ? 'completed' : ''}`} onClick={() => openSection(id)}>
+              {done && (
+                <div className="check-badge">
+                  <Check size={13} color="#FFFFFF" strokeWidth={3} />
+                </div>
+              )}
+              <div className="option-top-flex">
+                <div className={`option-icon-box ${cls}`}>
+                  <Icon size={22} />
+                </div>
+                {optional && <span className="optional-tag">Optional</span>}
               </div>
-            )}
-            <div className="option-icon-box voice">
-              <Mic size={22} />
-            </div>
-            <div className="option-text-group">
-              <h3 className="option-title">Talk</h3>
-              <p className="option-sub">Describe the issue</p>
-            </div>
-          </button>
-
-          {/* Option 2: ✏️ Text (Optional) */}
-          <button
-            type="button"
-            className={`option-equal-card ${isTextDone ? 'completed' : ''}`}
-            onClick={() => {
-              setTempText(textData);
-              setSubPage('text');
-            }}
-          >
-            {isTextDone && (
-              <div className="check-badge">
-                <Check size={13} color="#FFFFFF" strokeWidth={3} />
+              <div className="option-text-group">
+                <h3 className="option-title">{title}</h3>
+                <p className="option-sub">{sub}</p>
               </div>
-            )}
-            <div className="option-top-flex">
-              <div className="option-icon-box text">
-                <Edit3 size={22} />
-              </div>
-              <span className="optional-tag">Optional</span>
-            </div>
-            <div className="option-text-group">
-              <h3 className="option-title">Text</h3>
-              <p className="option-sub">Add details</p>
-            </div>
-          </button>
-
-          {/* Option 3: 📷 Photo */}
-          <button
-            type="button"
-            className={`option-equal-card ${isPhotoDone ? 'completed' : ''}`}
-            onClick={() => {
-              setTempPhoto(photoData);
-              setSubPage('photo');
-            }}
-          >
-            {isPhotoDone && (
-              <div className="check-badge">
-                <Check size={13} color="#FFFFFF" strokeWidth={3} />
-              </div>
-            )}
-            <div className="option-icon-box photo">
-              <Camera size={22} />
-            </div>
-            <div className="option-text-group">
-              <h3 className="option-title">Photo</h3>
-              <p className="option-sub">Add evidence</p>
-            </div>
-          </button>
-
-          {/* Option 4: 📍 Location */}
-          <button
-            type="button"
-            className={`option-equal-card ${isLocationDone ? 'completed' : ''}`}
-            onClick={() => {
-              setSubPage('location');
-            }}
-          >
-            {isLocationDone && (
-              <div className="check-badge">
-                <Check size={13} color="#FFFFFF" strokeWidth={3} />
-              </div>
-            )}
-            <div className="option-icon-box location">
-              <MapPin size={22} />
-            </div>
-            <div className="option-text-group">
-              <h3 className="option-title">Location</h3>
-              <p className="option-sub">{isLocationDone ? 'Location Confirmed' : 'Confirm location'}</p>
-            </div>
-          </button>
-
+            </button>
+          ))}
         </div>
 
+        {formError && (
+          <div className="permission-message error" role="alert" style={{ marginTop: 16 }}>
+            <AlertCircle size={17} />
+            <span>{formError}</span>
+          </div>
+        )}
+        {draftSaved && (
+          <div className="location-info-note success" style={{ marginTop: 16 }}>
+            <CheckCircle2 size={15} />
+            <span>Draft saved on this device. Photos and recordings are not saved in drafts.</span>
+          </div>
+        )}
       </div>
 
-      {/* Clearly Visible Action Buttons at the Bottom */}
       <div className="file-complaint-footer action-buttons-group">
-        
-        {/* Main Action 1: Save & Submit */}
-        <button 
-          className="primary-btn submit-main-btn"
-          onClick={handleSaveAndSubmit}
-        >
-          <Send size={18} />
-          <span>Save & Submit</span>
+        <button className="primary-btn submit-main-btn" onClick={goToReview}>
+          <Eye size={18} />
+          <span>Review & Submit</span>
         </button>
-
-        {/* Secondary Row: Save & View Complaint */}
         <div className="secondary-btn-row">
-          <button 
-            className="secondary-action-btn"
-            onClick={handleSaveDraft}
-          >
+          <button className="secondary-action-btn" onClick={handleSaveDraft}>
             <Bookmark size={15} />
-            <span>Save</span>
+            <span>Save Draft</span>
           </button>
-
-          <button 
+          <button
             className="secondary-action-btn"
-            onClick={handleViewComplaint}
+            onClick={() => {
+              writeStore(DRAFT_KEY, null);
+              setVoiceData('');
+              setAudioBlob(null);
+              setTextData('');
+              setPhotoData(null);
+              setPhotoFile(null);
+              setPhotoFileName('');
+              setLocation(null);
+              setFormError('');
+            }}
           >
-            <Eye size={15} />
-            <span>View Complaint</span>
+            <Trash2 size={15} />
+            <span>Clear</span>
           </button>
         </div>
-
       </div>
-
     </div>
   );
 }

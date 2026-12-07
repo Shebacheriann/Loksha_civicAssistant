@@ -1,27 +1,11 @@
 import React from 'react';
-import { Clock, CheckCircle2 } from 'lucide-react';
+import { useAppState } from '../state/AppState';
+import { StatusPill } from './shared/ComplaintDetails';
+import SimulatedTag from './shared/SimulatedTag';
+import { relativeTime } from '../lib/complaints';
 
-export default function RecentComplaints({ onSelectComplaint }) {
-  const complaints = [
-    {
-      id: 'LK-4092',
-      title: 'Pothole on MG Road',
-      status: 'In Progress',
-      statusType: 'in-progress',
-      time: '2 hours ago',
-      category: 'Road Repair',
-      description: 'Large pothole near Metro Station Gate 2 causing traffic slowdowns.'
-    },
-    {
-      id: 'LK-3811',
-      title: 'Streetlight Not Working',
-      status: 'Resolved',
-      statusType: 'resolved',
-      time: 'Yesterday',
-      category: 'Electrical',
-      description: 'Streetlight pole #42 on 4th Cross Road repaired by Ward Maintenance team.'
-    }
-  ];
+export default function RecentComplaints({ onSelectComplaint, onLogin }) {
+  const { complaints, complaintsLoading, complaintsError, isLoggedIn, refreshComplaints } = useAppState();
 
   return (
     <section className="recent-section">
@@ -30,11 +14,29 @@ export default function RecentComplaints({ onSelectComplaint }) {
       </div>
 
       <div className="recent-cards-list">
-        {complaints.map((item) => (
-          <div 
-            key={item.id} 
+        {!isLoggedIn && (
+          <div className="lk-empty-card">
+            <p>Log in to see the complaints you have filed.</p>
+            {onLogin && <button className="resend-link-btn" onClick={onLogin}>Log in</button>}
+          </div>
+        )}
+        {isLoggedIn && complaintsLoading && complaints.length === 0 && <div className="lk-empty-card">Loading…</div>}
+        {isLoggedIn && complaintsError && (
+          <div className="lk-empty-card">
+            <p>{complaintsError}</p>
+            <button className="resend-link-btn" onClick={refreshComplaints}>Retry</button>
+          </div>
+        )}
+        {isLoggedIn && !complaintsLoading && !complaintsError && complaints.length === 0 && (
+          <div className="lk-empty-card">No complaints yet. Tap “File a Complaint” to report one.</div>
+        )}
+
+        {complaints.slice(0, 3).map((item) => (
+          <div
+            key={item.id}
             className="complaint-card"
             onClick={() => onSelectComplaint(item)}
+            onKeyDown={(e) => e.key === 'Enter' && onSelectComplaint(item)}
             role="button"
             tabIndex={0}
           >
@@ -44,13 +46,11 @@ export default function RecentComplaints({ onSelectComplaint }) {
                 <div className="complaint-meta">
                   <span>#{item.id}</span>
                   <span className="complaint-meta-dot"></span>
-                  <span>{item.time}</span>
+                  <span>{relativeTime(item.created_at)}</span>
+                  {item.simulated && <SimulatedTag label="Demo" />}
                 </div>
               </div>
-              <span className={`status-pill ${item.statusType}`}>
-                <span className="status-dot"></span>
-                {item.status}
-              </span>
+              <StatusPill status={item.status} />
             </div>
           </div>
         ))}

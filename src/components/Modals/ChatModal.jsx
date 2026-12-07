@@ -1,62 +1,57 @@
-import React, { useState } from 'react';
-import { X, Send, Sparkles, Bot, User, Minus, Maximize2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { X, Send, Sparkles, Bot, User, Minus, Maximize2, Loader2 } from 'lucide-react';
+import { api } from '../../api';
+import { useAppState } from '../../state/AppState';
+import SimulatedTag from '../shared/SimulatedTag';
 
 export default function ChatModal({ isOpen, onClose }) {
-  const [messages, setMessages] = useState([
-    {
-      id: 1,
-      sender: 'bot',
-      text: 'Hello John! 👋 I am your Loksha Civic AI assistant. How can I help you today?'
-    }
-  ]);
+  const { user, isMock } = useAppState();
+  const greeting = `Hello${user?.name ? ` ${user.name.split(' ')[0]}` : ''}! 👋 I'm Loksha. I can help you file a complaint, check its status, or explain how Loksha works.`;
+  const [messages, setMessages] = useState([{ id: 1, role: 'assistant', content: greeting }]);
   const [input, setInput] = useState('');
   const [isMinimized, setIsMinimized] = useState(false);
+  const [sending, setSending] = useState(false);
+  const endRef = useRef(null);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages, sending]);
 
   if (!isOpen) return null;
 
-  const handleSend = (textToSend) => {
+  const handleSend = async (textToSend) => {
     const text = (textToSend || input).trim();
-    if (!text) return;
-
-    const userMsg = { id: Date.now(), sender: 'user', text };
-    setMessages(prev => [...prev, userMsg]);
+    if (!text || sending) return;
+    const next = [...messages, { id: Date.now(), role: 'user', content: text }];
+    setMessages(next);
     if (!textToSend) setInput('');
-
-    // Simulate the existing local assistant response.
-    setTimeout(() => {
-      let botResponse = 'I can help with civic issues, complaint tracking, or ward information. What specific detail do you need?';
-      const lower = text.toLowerCase();
-      if (lower.includes('pothole') || lower.includes('report') || lower.includes('file')) {
-        botResponse = "To file a complaint, tap 'File a Complaint' on the home screen. You can select 'Roads & Potholes', attach a photo, and submit instantly!";
-      } else if (lower.includes('status') || lower.includes('track') || lower.includes('lk-4092')) {
-        botResponse = "Complaint #LK-4092 ('Pothole on MG Road') is currently **In Progress**. The Ward Repair team has inspected the site.";
-      } else if (lower.includes('ward') || lower.includes('officer')) {
-        botResponse = 'Your assigned Ward Officer for Ward 112 (MG Road Circle) is Mr. Rajesh Kumar (Office Tel: 080-2266-4100).';
-      }
-
-      setMessages(prev => [...prev, { id: Date.now() + 1, sender: 'bot', text: botResponse }]);
-    }, 800);
+    setSending(true);
+    try {
+      const res = await api.chat(next.map(({ role, content }) => ({ role, content })));
+      setMessages((prev) => [...prev, { id: Date.now() + 1, role: 'assistant', content: res.reply, simulated: res.simulated }]);
+    } catch (error) {
+      setMessages((prev) => [
+        ...prev,
+        { id: Date.now() + 1, role: 'assistant', content: error.message || 'Sorry, I could not reply just now.', error: true }
+      ]);
+    } finally {
+      setSending(false);
+    }
   };
 
-  const renderMessage = (text) => {
-    const parts = text.split('**');
-    return parts.map((part, index) =>
-      index % 2 === 1 ? <strong key={`${part}-${index}`}>{part}</strong> : <React.Fragment key={`${part}-${index}`}>{part}</React.Fragment>
+  const renderMessage = (text) =>
+    text.split('**').map((part, index) =>
+      index % 2 === 1 ? <strong key={index}>{part}</strong> : <React.Fragment key={index}>{part}</React.Fragment>
     );
-  };
 
-  const suggestions = [
-    'How to report a pothole?',
-    'Status of #LK-4092',
-    'Who is my Ward Officer?'
-  ];
+  const suggestions = ['How do I report a pothole?', 'Status of my latest complaint', 'What is a defect liability period?'];
 
   return (
     <div className="modal-backdrop chat-modal-backdrop" onClick={onClose}>
       <section
         className={`chat-assistant-panel ${isMinimized ? 'minimized' : ''}`}
         onClick={(event) => event.stopPropagation()}
-        aria-label="Loksha AI Assistant"
+        aria-label="Loksha Assistant"
       >
         <header className="chat-assistant-header">
           <div className="chat-assistant-identity">
@@ -64,21 +59,22 @@ export default function ChatModal({ isOpen, onClose }) {
               <Sparkles size={18} />
             </div>
             <div>
-              <h3>Loksha AI Assistant</h3>
-              <span><i className="chat-online-dot"></i> Online</span>
+              <h3>Loksha Assistant</h3>
+              <span>
+                <i className="chat-online-dot"></i> {isMock ? 'Demo replies' : 'Online'}
+              </span>
             </div>
           </div>
           <div className="chat-header-actions">
             <button
               type="button"
               className="chat-control-btn"
-              onClick={() => setIsMinimized(previous => !previous)}
+              onClick={() => setIsMinimized((p) => !p)}
               aria-label={isMinimized ? 'Expand chat' : 'Minimize chat'}
-              title={isMinimized ? 'Expand chat' : 'Minimize chat'}
             >
               {isMinimized ? <Maximize2 size={16} /> : <Minus size={17} />}
             </button>
-            <button type="button" className="chat-control-btn" onClick={onClose} aria-label="Close chat" title="Close chat">
+            <button type="button" className="chat-control-btn" onClick={onClose} aria-label="Close chat">
               <X size={17} />
             </button>
           </div>
@@ -93,48 +89,56 @@ export default function ChatModal({ isOpen, onClose }) {
           <>
             <div className="chat-assistant-intro">
               <span className="chat-intro-icon"><Bot size={15} /></span>
-              <span>Ask about filing a grievance, tracking a ticket, or finding your ward officer.</span>
+              <span>Ask about filing a grievance, tracking a complaint, or how contractor liability checks work.</span>
             </div>
 
             <div className="chat-suggestions" aria-label="Suggested questions">
-              {suggestions.map((suggestion) => (
-                <button
-                  type="button"
-                  key={suggestion}
-                  onClick={() => handleSend(suggestion)}
-                  className="chat-suggestion-chip"
-                >
-                  {suggestion}
+              {suggestions.map((s) => (
+                <button type="button" key={s} onClick={() => handleSend(s)} className="chat-suggestion-chip">
+                  {s}
                 </button>
               ))}
             </div>
 
             <div className="chat-container" aria-live="polite">
-              {messages.map(message => (
-                <div key={message.id} className={`chat-message-row ${message.sender}`}>
-                  <div className="chat-message-avatar">
-                    {message.sender === 'bot' ? <Sparkles size={12} /> : <User size={12} />}
-                  </div>
+              {messages.map((m) => (
+                <div key={m.id} className={`chat-message-row ${m.role === 'assistant' ? 'bot' : 'user'}`}>
+                  <div className="chat-message-avatar">{m.role === 'assistant' ? <Sparkles size={12} /> : <User size={12} />}</div>
                   <div className="chat-bubble">
-                    {renderMessage(message.text)}
+                    {renderMessage(m.content)}
+                    {m.simulated && (
+                      <div style={{ marginTop: 6 }}>
+                        <SimulatedTag label="Demo reply" />
+                      </div>
+                    )}
                   </div>
                 </div>
               ))}
+              {sending && (
+                <div className="chat-message-row bot">
+                  <div className="chat-message-avatar"><Sparkles size={12} /></div>
+                  <div className="chat-bubble"><Loader2 size={14} className="lk-spin" /></div>
+                </div>
+              )}
+              <div ref={endRef} />
             </div>
 
-            <form className="chat-input-row" onSubmit={(event) => {
-              event.preventDefault();
-              handleSend();
-            }}>
+            <form
+              className="chat-input-row"
+              onSubmit={(event) => {
+                event.preventDefault();
+                handleSend();
+              }}
+            >
               <input
                 type="text"
                 className="form-input"
-                placeholder="Ask Loksha AI..."
+                placeholder="Ask Loksha…"
                 value={input}
                 onChange={(event) => setInput(event.target.value)}
-                aria-label="Message Loksha AI"
+                aria-label="Message Loksha"
               />
-              <button type="submit" className="chat-send-btn" aria-label="Send message">
+              <button type="submit" className="chat-send-btn" aria-label="Send message" disabled={sending}>
                 <Send size={17} />
               </button>
             </form>

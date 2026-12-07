@@ -12,10 +12,10 @@ The direct Node entry is intentional for this imported project because the insta
 
 ## Current structure
 
-- `src/App.jsx` owns the top-level screen state and shared in-memory complaints data.
+- `src/App.jsx` owns screen navigation; `src/state/AppState.jsx` holds the user and complaints.
 - `src/components/DesktopLayout.jsx` renders the full-width desktop experience.
 - Mobile screens are rendered inside the device frame from the same top-level app state.
-- Navigation is state-based; there is no URL router or backend.
+- Navigation is state-based (no URL router). Backend calls go through `src/api/` (see API.md); with no backend configured the simulator in `src/api/mock.js` is used.
 - `src/components/FileComplaintScreen.jsx` contains the multi-step complaint flow, including voice, text, photo, location, draft/review, submit, and status states.
 - `src/components/Modals/` contains chat, complaint detail, tracking, notifications, and profile overlays.
 

@@ -1,163 +1,121 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { ChevronLeft, ArrowRight, ShieldCheck } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ChevronLeft, ArrowRight, ShieldCheck, AlertCircle, Loader2 } from 'lucide-react';
+import OtpInput from './shared/OtpInput';
+import SimulatedTag from './shared/SimulatedTag';
+import { api } from '../api';
 
-export default function OtpScreen({ phoneNumber = '9876543210', onVerifySuccess, onChangeNumber, onBack }) {
-  // 6 individual OTP digit boxes prefilled with '409281' for instant testing
-  const [otp, setOtp] = useState(['4', '0', '9', '2', '8', '1']);
+export function useOtpFlow({ phoneNumber, profile, initialDevCode, onVerified }) {
+  const [code, setCode] = useState('');
+  const [devCode, setDevCode] = useState(initialDevCode);
   const [resendTimer, setResendTimer] = useState(30);
-  const [resendActive, setResendActive] = useState(false);
-  const [toastMessage, setToastMessage] = useState('');
-
-  const inputRefs = useRef([]);
+  const [error, setError] = useState('');
+  const [toast, setToast] = useState('');
+  const [verifying, setVerifying] = useState(false);
 
   useEffect(() => {
-    let timer;
-    if (resendTimer > 0) {
-      timer = setInterval(() => {
-        setResendTimer(prev => prev - 1);
-      }, 1000);
-    } else {
-      setResendActive(true);
-    }
-    return () => clearInterval(timer);
+    if (resendTimer <= 0) return undefined;
+    const t = setTimeout(() => setResendTimer((s) => s - 1), 1000);
+    return () => clearTimeout(t);
   }, [resendTimer]);
 
-  const handleChange = (index, value) => {
-    // Only accept numeric digit
-    if (value && !/^\d+$/.test(value)) return;
-
-    const newOtp = [...otp];
-    // Keep only the last typed character
-    newOtp[index] = value ? value.substring(value.length - 1) : '';
-    setOtp(newOtp);
-
-    // Auto-advance focus to next box
-    if (value && index < 5 && inputRefs.current[index + 1]) {
-      inputRefs.current[index + 1].focus();
+  const verify = async (event) => {
+    event?.preventDefault();
+    if (code.length !== 6) {
+      setError('Enter all 6 digits.');
+      return;
+    }
+    setError('');
+    setVerifying(true);
+    try {
+      const user = await api.verifyOtp(phoneNumber, code);
+      onVerified(user);
+    } catch (err) {
+      setError(err.message || 'That code did not work. Please try again.');
+      setCode('');
+    } finally {
+      setVerifying(false);
     }
   };
 
-  const handleKeyDown = (index, e) => {
-    if (e.key === 'Backspace') {
-      if (!otp[index] && index > 0 && inputRefs.current[index - 1]) {
-        inputRefs.current[index - 1].focus();
-      }
+  const resend = async () => {
+    if (resendTimer > 0) return;
+    setError('');
+    try {
+      const res = await api.sendOtp(phoneNumber, profile);
+      setDevCode(res?.dev_code || null);
+      setResendTimer(30);
+      setToast('A new code has been sent.');
+      setTimeout(() => setToast(''), 3000);
+    } catch (err) {
+      setError(err.message || 'Could not resend the code.');
     }
   };
 
-  const handlePaste = (e) => {
-    e.preventDefault();
-    const pasteData = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
-    if (pasteData.length === 6) {
-      setOtp(pasteData.split(''));
-      if (inputRefs.current[5]) inputRefs.current[5].focus();
-    }
-  };
+  return { code, setCode, devCode, resendTimer, error, toast, verifying, verify, resend };
+}
 
-  const handleResend = () => {
-    if (!resendActive) return;
-    setResendTimer(30);
-    setResendActive(false);
-    setToastMessage('New 6-digit code sent!');
-    setTimeout(() => setToastMessage(''), 3000);
-  };
-
-  const handleVerify = (e) => {
-    e.preventDefault();
-    onVerifySuccess();
-  };
-
-  const isComplete = otp.every(digit => digit !== '');
+export default function OtpScreen({ phoneNumber, profile, devCode: initialDevCode, onVerifySuccess, onChangeNumber, onBack }) {
+  const otp = useOtpFlow({ phoneNumber, profile, initialDevCode, onVerified: onVerifySuccess });
 
   return (
     <div className="otp-screen-container">
-      {/* Top Navigation */}
       <div className="otp-top-bar">
         <button className="back-btn" onClick={onBack} aria-label="Back">
           <ChevronLeft size={20} />
         </button>
       </div>
 
-      {/* Centered Main Content Area */}
       <div className="otp-centered-container">
-        
-        {/* Header Text Group */}
         <div className="otp-header-group">
           <div className="otp-badge-icon">
             <ShieldCheck size={24} color="#3B82F6" />
           </div>
           <h1 className="otp-main-title">Verify your number</h1>
-          <p className="otp-subtitle">
-            Enter the 6-digit OTP sent to your mobile number.
-          </p>
+          <p className="otp-subtitle">Enter the 6-digit code sent to your mobile number.</p>
           <div className="phone-number-chip">
             <span>+91 {phoneNumber}</span>
-            <button className="change-num-inline-btn" onClick={onChangeNumber}>
-              Change
-            </button>
+            <button className="change-num-inline-btn" onClick={onChangeNumber}>Change</button>
           </div>
         </div>
 
-        {/* Toast Alert */}
-        {toastMessage && (
-          <div className="otp-toast">
-            {toastMessage}
+        {otp.devCode && (
+          <div className="lk-dev-code">
+            <SimulatedTag show label="Demo" /> No SMS is sent in demo mode. Use code <strong>{otp.devCode}</strong>
           </div>
         )}
+        {otp.toast && <div className="otp-toast">{otp.toast}</div>}
 
-        {/* 6 OTP Input Boxes Form */}
-        <form onSubmit={handleVerify} className="otp-form">
-          
-          {/* Exactly 6 separate small equal boxes in 1 horizontal row */}
-          <div className="otp-boxes-row" onPaste={handlePaste}>
-            {otp.map((digit, idx) => (
-              <input
-                key={idx}
-                ref={el => inputRefs.current[idx] = el}
-                type="text"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                maxLength={1}
-                className={`otp-digit-box ${digit ? 'filled' : ''}`}
-                value={digit}
-                onChange={(e) => handleChange(idx, e.target.value)}
-                onKeyDown={(e) => handleKeyDown(idx, e)}
-                onFocus={(e) => e.target.select()}
-                autoComplete={idx === 0 ? 'one-time-code' : 'off'}
-              />
-            ))}
-          </div>
+        <form onSubmit={otp.verify} className="otp-form">
+          <OtpInput value={otp.code} onChange={otp.setCode} disabled={otp.verifying} />
 
-          {/* Primary Button */}
-          <button 
-            type="submit" 
-            className={`primary-btn verify-btn ${isComplete ? 'active' : ''}`}
+          {otp.error && (
+            <div className="lk-inline-error" role="alert">
+              <AlertCircle size={15} /> {otp.error}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            className={`primary-btn verify-btn ${otp.code.length === 6 ? 'active' : ''}`}
+            disabled={otp.verifying}
           >
-            <span>Verify & Continue</span>
-            <ArrowRight size={18} />
+            {otp.verifying && <Loader2 size={18} className="lk-spin" />}
+            <span>{otp.verifying ? 'Verifying…' : 'Verify & Continue'}</span>
+            {!otp.verifying && <ArrowRight size={18} />}
           </button>
         </form>
 
-        {/* Resend & Change Number Links */}
         <div className="otp-footer-actions">
           <div className="resend-wrapper">
             <span className="resend-prompt">Didn't receive the code?</span>
-            {resendActive ? (
-              <button className="resend-link-btn" onClick={handleResend}>
-                Resend OTP
-              </button>
+            {otp.resendTimer <= 0 ? (
+              <button className="resend-link-btn" onClick={otp.resend}>Resend OTP</button>
             ) : (
-              <span className="resend-countdown">
-                Resend in <strong>{resendTimer}s</strong>
-              </span>
+              <span className="resend-countdown">Resend in <strong>{otp.resendTimer}s</strong></span>
             )}
           </div>
-
-          <button className="change-number-btn" onClick={onChangeNumber}>
-            Change mobile number
-          </button>
+          <button className="change-number-btn" onClick={onChangeNumber}>Change mobile number</button>
         </div>
-
       </div>
     </div>
   );
