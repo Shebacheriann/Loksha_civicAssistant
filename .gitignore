@@ -12,3 +12,6 @@ __pycache__/
 backend/.env
 backend/*.db
 backend/uploads/
+
+backend/test_loksha.db
+.pytest_cache/
