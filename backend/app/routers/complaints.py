@@ -135,21 +135,6 @@ def _haversine_meters(lat1: float, lng1: float, lat2: float, lng2: float) -> flo
     return 2 * earth_radius_m * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 
-def _ensure_user_exists(db: Session, current_user: User) -> None:
-    """Persist the stubbed demo user if no matching row exists yet for FK integrity."""
-    if db.get(User, current_user.id) is None:
-        db.add(
-            User(
-                id=current_user.id,
-                phone=current_user.phone,
-                name=current_user.name,
-                role=current_user.role,
-                created_at=current_user.created_at or datetime.now(timezone.utc),
-            )
-        )
-        db.flush()
-
-
 def _to_complaint_out(complaint: Complaint, is_official: bool = False) -> ComplaintOut:
     severity = None
     if complaint.severity_score is not None and complaint.severity_level is not None:
@@ -230,8 +215,6 @@ def create_complaint(
                     status_code=status.HTTP_409_CONFLICT,
                     detail="A duplicate complaint for this category was already filed nearby within the last 24 hours.",
                 )
-
-    _ensure_user_exists(db, current_user)
 
     complaint = Complaint(
         grievance_id=f"PENDING-{uuid4().hex}",

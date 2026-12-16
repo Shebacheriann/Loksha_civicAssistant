@@ -11,6 +11,11 @@ class Settings(BaseSettings):
     debug: bool = True
     database_url: str = "sqlite:///./loksha.db"
     cors_origins: list[str] = ["http://localhost:5000", "http://127.0.0.1:5000"]
+    jwt_secret: str = "dev-only-insecure-jwt-secret-change-in-prod"
+    jwt_algorithm: str = "HS256"
+    jwt_expire_minutes: int = 60 * 24 * 7
+    otp_dev_mode: bool = True
+    otp_dev_code: str = "123456"
 
 
 settings = Settings()
