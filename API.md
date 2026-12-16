@@ -97,7 +97,7 @@ Response when **confident** (`max p(y) ≥ τ` and disagreement `D ≤ δ`):
 {
   "analysis_id": "an_55",
   "abstain": false,
-  "category": "Roads",
+  "category": "roads",
   "confidence": 0.86,
   "title": "Road damage reported – Ambattur OT bus stop",
   "severity": { "score": 64, "level": "medium" },
@@ -119,7 +119,7 @@ Response when **abstaining** (one targeted question that separates the top two c
   "location": { "status": "resolved", "ward": 87, "zone": "Zone 7 – Ambattur", "office": null }
 }
 ```
-- `category` ∈ `Roads | Waste | Drainage | Streetlights | Other`
+- `category` ∈ `roads | sanitation | street_lighting | water_supply | drainage`
 - `severity.level` ∈ `low | medium | high` (a transparent weighted sum: hazard words, near a school, hospital or bus stop, duration, nearby open complaints)
 - `location.status: "unresolved" | "outside"` makes the UI ask the citizen to pin the spot on the map
 - `office` comes **only** from the versioned official office table `O(category, zone)`, else `null`
@@ -164,7 +164,7 @@ Append the answer to the text and re-run. Same response shape. Ask at most once 
   "title": "Road damage reported – Ambattur OT bus stop",
   "description": "…",
   "transcript": null,
-  "category": "Roads",
+  "category": "roads",
   "category_confidence": 0.86,
   "status": "Submitted",
   "created_at": "2026-12-07T09:20:00Z",

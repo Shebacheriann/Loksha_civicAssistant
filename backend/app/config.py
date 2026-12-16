@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     jwt_expire_minutes: int = 60 * 24 * 7
     otp_dev_mode: bool = True
     otp_dev_code: str = "123456"
+    tau: float = 0.6
+    delta: float = 0.15
 
 
 settings = Settings()
