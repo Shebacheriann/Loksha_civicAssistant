@@ -46,7 +46,7 @@ class OtpCode(Base):
     )
 
 
-from sqlalchemy import Float, ForeignKey, JSON, Text  # noqa: E402
+from sqlalchemy import Boolean, Float, ForeignKey, JSON, Text  # noqa: E402
 from sqlalchemy.orm import relationship  # noqa: E402
 
 
@@ -115,3 +115,24 @@ class ComplaintTimeline(Base):
     )
 
     complaint: Mapped["Complaint"] = relationship(back_populates="timeline")
+
+
+class Analysis(Base):
+    __tablename__ = "analyses"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id"), nullable=False, index=True
+    )
+    input_text: Mapped[str] = mapped_column(Text, nullable=False)
+    probabilities: Mapped[dict[str, float]] = mapped_column(JSON, nullable=False)
+    tau: Mapped[float] = mapped_column(Float, nullable=False)
+    delta: Mapped[float] = mapped_column(Float, nullable=False)
+    model_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    abstained: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
+    )
