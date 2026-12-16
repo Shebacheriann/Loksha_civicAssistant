@@ -44,3 +44,74 @@ class OtpCode(Base):
         default=lambda: datetime.now(timezone.utc),
         server_default=func.now(),
     )
+
+
+from sqlalchemy import Float, ForeignKey, JSON, Text  # noqa: E402
+from sqlalchemy.orm import relationship  # noqa: E402
+
+
+class Complaint(Base):
+    __tablename__ = "complaints"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    grievance_id: Mapped[str] = mapped_column(String(32), unique=True, nullable=False, index=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    analysis_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    transcript: Mapped[str | None] = mapped_column(Text, nullable=True)
+    category: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="Other", server_default="Other"
+    )
+    category_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="Submitted", server_default="Submitted"
+    )
+
+    address: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    lng: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ward: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    zone: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    office: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    severity_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    severity_level: Mapped[str | None] = mapped_column(String(16), nullable=True)
+
+    media_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    askback: Mapped[list[dict]] = mapped_column(JSON, nullable=False, default=list)
+    liability: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+    consent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
+    )
+
+    timeline: Mapped[list["ComplaintTimeline"]] = relationship(
+        back_populates="complaint",
+        order_by="ComplaintTimeline.id",
+        cascade="all, delete-orphan",
+    )
+
+
+class ComplaintTimeline(Base):
+    __tablename__ = "complaint_timeline"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    complaint_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("complaints.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
+    )
+
+    complaint: Mapped["Complaint"] = relationship(back_populates="timeline")
