@@ -1,18 +1,25 @@
+import json
 import re
 from datetime import datetime, timezone
+from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
 
 from app import classifier, geo
 from app.config import settings
 from app.db import get_db
 from app.deps import get_current_user
-from app.models import Analysis, User
+from app.models import Analysis, AnalysisAskback, User
 
 router = APIRouter(tags=["complaints"])
+
+QUESTIONS_PATH = Path(__file__).resolve().parent.parent.parent / "data" / "questions.json"
+MAX_ASKBACK_ROUNDS = 2
 
 CATEGORY_TITLES = {
     "roads": "Road damage reported",
@@ -66,6 +73,16 @@ class AnalyzeIn(BaseModel):
         )
         if not combined:
             raise ValueError("Either text or transcript must be non-empty.")
+        return self
+
+
+class AnalyzeAnswerIn(BaseModel):
+    answer: str
+
+    @model_validator(mode="after")
+    def _validate_answer(self):
+        if not self.answer or not self.answer.strip():
+            raise ValueError("Answer must be non-empty.")
         return self
 
 
@@ -174,6 +191,96 @@ def _extract_entities(
     )
 
 
+@lru_cache(maxsize=1)
+def _load_questions() -> dict[str, dict]:
+    if not QUESTIONS_PATH.exists():
+        raise FileNotFoundError(f"Questions file not found at {QUESTIONS_PATH}")
+    with QUESTIONS_PATH.open("r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _lookup_askback(
+    top_cat: str, second_cat: str | None
+) -> tuple[str | None, list[AskbackOptionOut]]:
+    """Look up the disambiguation question and label/value options for the top two classes."""
+    if not second_cat:
+        return None, []
+    key = "|".join(sorted((top_cat, second_cat)))
+    entry = _load_questions().get(key)
+    if not entry:
+        return None, []
+    options = [
+        AskbackOptionOut(label=opt["label"], value=opt["value"])
+        for opt in entry.get("options", [])
+    ]
+    return entry.get("question"), options
+
+
+def _parse_analysis_id(analysis_id: str) -> int | None:
+    if not analysis_id.startswith("an_"):
+        return None
+    raw_id = analysis_id[3:]
+    if not raw_id.isdigit():
+        return None
+    val = int(raw_id)
+    return val if val > 0 else None
+
+
+def _classify_text(
+    text: str,
+) -> tuple[dict[str, float], str, list[tuple[str, float]], bool]:
+    probs = classifier.predict(text)
+    model_version = classifier.get_model_version()
+    ranked = sorted(probs.items(), key=lambda kv: kv[1], reverse=True)
+    _, p1 = ranked[0]
+    p2 = ranked[1][1] if len(ranked) > 1 else 0.0
+    uncertain = not (p1 >= settings.tau and (p1 - p2) >= settings.delta)
+    return probs, model_version, ranked, uncertain
+
+
+def _resolve_location(lat: float | None, lng: float | None) -> dict:
+    if lat is not None and lng is not None:
+        return geo.resolve(lat, lng)
+    return {"status": "unresolved", "ward": None, "zone": None, "office": None}
+
+
+def _build_analyze_response(
+    analysis: Analysis,
+    ranked: list[tuple[str, float]],
+    text: str,
+    location: dict,
+    *,
+    abstain: bool,
+    question: str | None = None,
+    options: list[AskbackOptionOut] | None = None,
+) -> AnalyzeConfidentOut | AnalyzeAbstainOut:
+    analysis_id = f"an_{analysis.id}"
+    top_cat, p1 = ranked[0]
+    confidence = round(float(p1), 4)
+    location_out = LocationOut(**location)
+
+    if abstain:
+        return AnalyzeAbstainOut(
+            analysis_id=analysis_id,
+            abstain=True,
+            question=question,
+            options=options or [],
+            confidence=confidence,
+            location=location_out,
+        )
+
+    return AnalyzeConfidentOut(
+        analysis_id=analysis_id,
+        abstain=False,
+        category=top_cat,
+        confidence=confidence,
+        title=_build_title(top_cat, analysis.address),
+        severity=compute_severity(text),
+        entities=_extract_entities(text, top_cat, analysis.address, location),
+        location=location_out,
+    )
+
+
 @router.post("/complaints/analyze", response_model=AnalyzeConfidentOut | AnalyzeAbstainOut)
 def analyze_complaint(
     payload: AnalyzeIn,
@@ -186,55 +293,139 @@ def analyze_complaint(
         if part and part.strip()
     )
 
-    probs = classifier.predict(combined_text)
-    model_version = classifier.get_model_version()
-
-    ranked = sorted(probs.items(), key=lambda kv: kv[1], reverse=True)
-    top_cat, p1 = ranked[0]
-    p2 = ranked[1][1] if len(ranked) > 1 else 0.0
-
-    abstained = not (p1 >= settings.tau and (p1 - p2) >= settings.delta)
-    confidence = round(float(p1), 4)
-
-    if payload.lat is not None and payload.lng is not None:
-        location = geo.resolve(payload.lat, payload.lng)
-    else:
-        location = {"status": "unresolved", "ward": None, "zone": None, "office": None}
+    probs, model_version, ranked, abstained = _classify_text(combined_text)
+    location = _resolve_location(payload.lat, payload.lng)
+    now_utc = datetime.now(timezone.utc)
 
     analysis = Analysis(
         user_id=current_user.id,
         input_text=combined_text,
+        address=payload.address,
+        lat=payload.lat,
+        lng=payload.lng,
         probabilities={k: round(float(v), 6) for k, v in probs.items()},
         tau=settings.tau,
         delta=settings.delta,
         model_version=model_version,
         abstained=abstained,
-        created_at=datetime.now(timezone.utc),
+        category=None if abstained else ranked[0][0],
+        created_at=now_utc,
     )
     db.add(analysis)
+
+    question: str | None = None
+    options: list[AskbackOptionOut] = []
+    if abstained:
+        second_cat = ranked[1][0] if len(ranked) > 1 else None
+        question, options = _lookup_askback(ranked[0][0], second_cat)
+        db.flush()
+        db.add(
+            AnalysisAskback(
+                analysis_id=analysis.id,
+                round_number=1,
+                question=question or "",
+                answer=None,
+                created_at=now_utc,
+            )
+        )
+
     db.commit()
     db.refresh(analysis)
 
-    analysis_id = f"an_{analysis.id}"
-    location_out = LocationOut(**location)
+    return _build_analyze_response(
+        analysis,
+        ranked,
+        combined_text,
+        location,
+        abstain=abstained,
+        question=question,
+        options=options,
+    )
 
-    if abstained:
-        return AnalyzeAbstainOut(
-            analysis_id=analysis_id,
-            abstain=True,
-            confidence=confidence,
-            question=None,
-            options=[],
-            location=location_out,
+
+@router.post(
+    "/complaints/analyze/{analysis_id}/answer",
+    response_model=AnalyzeConfidentOut | AnalyzeAbstainOut,
+)
+def answer_askback(
+    analysis_id: str,
+    payload: AnalyzeAnswerIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Record an ask-back answer, append it to the text, and re-run classification."""
+    numeric_id = _parse_analysis_id(analysis_id)
+    if numeric_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Analysis not found.",
         )
 
-    return AnalyzeConfidentOut(
-        analysis_id=analysis_id,
-        abstain=False,
-        category=top_cat,
-        confidence=confidence,
-        title=_build_title(top_cat, payload.address),
-        severity=compute_severity(combined_text),
-        entities=_extract_entities(combined_text, top_cat, payload.address, location),
-        location=location_out,
+    analysis = db.scalar(
+        select(Analysis)
+        .options(selectinload(Analysis.askbacks))
+        .where(Analysis.id == numeric_id)
+    )
+    if analysis is None or analysis.user_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Analysis not found.",
+        )
+
+    if not analysis.abstained:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This analysis does not have an open question.",
+        )
+
+    pending_round = next((item for item in analysis.askbacks if item.answer is None), None)
+    answered_count = sum(1 for item in analysis.askbacks if item.answer is not None)
+    if pending_round is None or answered_count >= MAX_ASKBACK_ROUNDS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Maximum ask-back rounds reached for this analysis.",
+        )
+
+    now_utc = datetime.now(timezone.utc)
+    answer_value = payload.answer.strip()
+    pending_round.answer = answer_value
+    pending_round.answered_at = now_utc
+
+    updated_text = f"{analysis.input_text} {answer_value}".strip()
+    probs, model_version, ranked, uncertain = _classify_text(updated_text)
+    should_abstain = uncertain and pending_round.round_number < MAX_ASKBACK_ROUNDS
+
+    analysis.input_text = updated_text
+    analysis.probabilities = {k: round(float(v), 6) for k, v in probs.items()}
+    analysis.model_version = model_version
+    analysis.abstained = should_abstain
+    analysis.category = None if should_abstain else ranked[0][0]
+
+    question: str | None = None
+    options: list[AskbackOptionOut] = []
+    if should_abstain:
+        second_cat = ranked[1][0] if len(ranked) > 1 else None
+        question, options = _lookup_askback(ranked[0][0], second_cat)
+        db.add(
+            AnalysisAskback(
+                analysis_id=analysis.id,
+                round_number=pending_round.round_number + 1,
+                question=question or "",
+                answer=None,
+                created_at=now_utc,
+            )
+        )
+
+    db.commit()
+    db.refresh(analysis)
+
+    location = _resolve_location(analysis.lat, analysis.lng)
+    return _build_analyze_response(
+        analysis,
+        ranked,
+        updated_text,
+        location,
+        abstain=should_abstain,
+        question=question,
+        options=options,
     )

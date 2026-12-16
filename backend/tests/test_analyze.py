@@ -84,7 +84,9 @@ def test_analyze_abstain_case(client, db_session):
     body = res.json()
     assert body["analysis_id"].startswith("an_")
     assert body["abstain"] is True
-    assert body["question"] is None
+    assert isinstance(body["question"], str) and body["question"]
+    assert len(body["options"]) == 2
+    assert all(set(opt.keys()) == {"label", "value"} for opt in body["options"])
     assert body["confidence"] < 0.6
     assert "category" not in body
     assert body["location"] == {
@@ -117,7 +119,8 @@ def test_analyze_abstains_when_margin_below_delta(client, db_session, monkeypatc
     assert res.status_code == 200
     body = res.json()
     assert body["abstain"] is True
-    assert body["question"] is None
+    assert isinstance(body["question"], str) and body["question"]
+    assert len(body["options"]) == 2
     assert body["confidence"] == pytest.approx(0.62, abs=1e-4)
 
 

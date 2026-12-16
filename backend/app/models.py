@@ -125,14 +125,47 @@ class Analysis(Base):
         Integer, ForeignKey("users.id"), nullable=False, index=True
     )
     input_text: Mapped[str] = mapped_column(Text, nullable=False)
+    address: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    lng: Mapped[float | None] = mapped_column(Float, nullable=True)
     probabilities: Mapped[dict[str, float]] = mapped_column(JSON, nullable=False)
     tau: Mapped[float] = mapped_column(Float, nullable=False)
     delta: Mapped[float] = mapped_column(Float, nullable=False)
     model_version: Mapped[str] = mapped_column(String(64), nullable=False)
     abstained: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    category: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
         default=lambda: datetime.now(timezone.utc),
         server_default=func.now(),
     )
+
+    askbacks: Mapped[list["AnalysisAskback"]] = relationship(
+        back_populates="analysis",
+        order_by="AnalysisAskback.round_number",
+        cascade="all, delete-orphan",
+    )
+
+
+class AnalysisAskback(Base):
+    __tablename__ = "analysis_askbacks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    analysis_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("analyses.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    round_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    question: Mapped[str] = mapped_column(Text, nullable=False)
+    answer: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
+    )
+    answered_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    analysis: Mapped["Analysis"] = relationship(back_populates="askbacks")
