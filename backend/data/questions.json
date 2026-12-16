@@ -1,0 +1,152 @@
+{
+  "drainage|roads": {
+    "question": "Is the problem the drain or sewer itself (blocked, overflowing, open), or the road surface (potholes, broken or damaged road)?",
+    "options": [
+      {
+        "label": "The drain or sewer",
+        "value": "the drain or sewer is blocked or overflowing",
+        "category": "drainage"
+      },
+      {
+        "label": "The road surface",
+        "value": "the road surface is damaged with potholes",
+        "category": "roads"
+      }
+    ]
+  },
+  "drainage|sanitation": {
+    "question": "Is it a blocked or overflowing drain or sewer, or garbage that has not been collected or cleared?",
+    "options": [
+      {
+        "label": "Blocked or overflowing drain",
+        "value": "the drain or sewer is blocked or overflowing",
+        "category": "drainage"
+      },
+      {
+        "label": "Garbage not collected",
+        "value": "garbage is lying uncollected",
+        "category": "sanitation"
+      }
+    ]
+  },
+  "drainage|water_supply": {
+    "question": "Is it dirty waste water from a drain or sewer, or a problem with the drinking water supply (no water, low pressure, leaking pipe, dirty tap water)?",
+    "options": [
+      {
+        "label": "Waste water from drain or sewer",
+        "value": "dirty drain or sewage water",
+        "category": "drainage"
+      },
+      {
+        "label": "Drinking water supply problem",
+        "value": "problem with the drinking water supply or water pipe",
+        "category": "water_supply"
+      }
+    ]
+  },
+  "drainage|street_lighting": {
+    "question": "Is the problem a drain or sewer, or a street light that is not working?",
+    "options": [
+      {
+        "label": "A drain or sewer",
+        "value": "the drain or sewer has a problem",
+        "category": "drainage"
+      },
+      {
+        "label": "A street light",
+        "value": "the street light is not working",
+        "category": "street_lighting"
+      }
+    ]
+  },
+  "roads|sanitation": {
+    "question": "Is the road itself damaged, or is garbage or debris lying on the road?",
+    "options": [
+      {
+        "label": "The road is damaged",
+        "value": "the road surface is damaged",
+        "category": "roads"
+      },
+      {
+        "label": "Garbage or debris on the road",
+        "value": "garbage or debris is lying on the road",
+        "category": "sanitation"
+      }
+    ]
+  },
+  "roads|street_lighting": {
+    "question": "Is the road surface damaged, or is the road dark because a street light is not working?",
+    "options": [
+      {
+        "label": "Road surface is damaged",
+        "value": "the road surface is damaged",
+        "category": "roads"
+      },
+      {
+        "label": "Street light not working",
+        "value": "the street light is not working and the road is dark",
+        "category": "street_lighting"
+      }
+    ]
+  },
+  "roads|water_supply": {
+    "question": "Is the road damaged, or is water leaking from a drinking water pipe onto the road?",
+    "options": [
+      {
+        "label": "The road is damaged",
+        "value": "the road surface is damaged",
+        "category": "roads"
+      },
+      {
+        "label": "Water pipe leaking",
+        "value": "a drinking water pipe is leaking",
+        "category": "water_supply"
+      }
+    ]
+  },
+  "sanitation|street_lighting": {
+    "question": "Is it about garbage not being cleared, or about a street light that is not working?",
+    "options": [
+      {
+        "label": "Garbage not cleared",
+        "value": "garbage is not cleared",
+        "category": "sanitation"
+      },
+      {
+        "label": "Street light not working",
+        "value": "the street light is not working",
+        "category": "street_lighting"
+      }
+    ]
+  },
+  "sanitation|water_supply": {
+    "question": "Is it about garbage or a bad smell from waste, or about the drinking water supply?",
+    "options": [
+      {
+        "label": "Garbage or waste smell",
+        "value": "garbage or waste is not cleared",
+        "category": "sanitation"
+      },
+      {
+        "label": "Drinking water supply",
+        "value": "problem with the drinking water supply",
+        "category": "water_supply"
+      }
+    ]
+  },
+  "street_lighting|water_supply": {
+    "question": "Is it a street light that is not working, or a problem with the water supply?",
+    "options": [
+      {
+        "label": "Street light not working",
+        "value": "the street light is not working",
+        "category": "street_lighting"
+      },
+      {
+        "label": "Water supply problem",
+        "value": "problem with the drinking water supply",
+        "category": "water_supply"
+      }
+    ]
+  }
+}
