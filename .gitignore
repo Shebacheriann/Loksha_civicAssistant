@@ -15,3 +15,5 @@ backend/uploads/
 
 backend/test_loksha.db
 .pytest_cache/
+backend/data/tenders/
+
