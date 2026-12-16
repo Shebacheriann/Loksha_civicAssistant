@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from app import geo
 from app.db import get_db
 from app.deps import get_current_user
 from app.models import Complaint, ComplaintTimeline, User
@@ -198,6 +199,15 @@ def create_complaint(
     cutoff = now_utc - DUPLICATE_WINDOW
 
     if payload.lat is not None and payload.lng is not None:
+        location = geo.resolve(payload.lat, payload.lng)
+        if location["status"] == "outside":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Location is outside Greater Chennai Corporation limits.",
+            )
+        ward = location["ward"]
+        zone = location["zone"]
+
         recent_same_cat = db.scalars(
             select(Complaint).where(
                 Complaint.user_id == current_user.id,

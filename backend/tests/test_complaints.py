@@ -75,8 +75,8 @@ def test_file_complaint_success_and_ignores_client_classification(client, db_ses
     assert body["status"] == "Submitted"
     assert body["description"] == "Water is stagnant near bus stop"
     assert body["category"] == "Other"
-    assert body["ward"] is None
-    assert body["zone"] is None
+    assert body["ward"] == 82
+    assert body["zone"] == "Zone 7 \u2013 Ambattur"
     assert body["office"] is None
     assert body["severity"] is None
     assert body["liability"] is None
