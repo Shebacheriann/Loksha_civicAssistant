@@ -30,7 +30,7 @@ export default function ProfileDrawer({ isOpen, onClose, onLogin, onLoggedOut })
             <div className="lk-profile-head">
               <div className="lk-profile-avatar">{initials(user.name)}</div>
               <h4>{user.name || 'Citizen'}</h4>
-              <SimulatedTag show={user.simulated} label="Demo account" />
+              <SimulatedTag show={Boolean(user?.simulated)} label="Demo account" />
             </div>
             <div className="lk-profile-rows">
               <div>

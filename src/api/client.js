@@ -10,6 +10,16 @@ export class ApiError extends Error {
   }
 }
 
+const CHENNAI_VIEWBOX = '80.10,13.25,80.33,12.85';
+
+async function nominatim(path) {
+  const res = await fetch(`https://nominatim.openstreetmap.org/${path}`, {
+    headers: { Accept: 'application/json' }
+  });
+  if (!res.ok) throw new Error('lookup failed');
+  return res.json();
+}
+
 async function request(path, { method = 'GET', body, form, auth = true } = {}) {
   const headers = {};
   const token = getToken();
@@ -87,8 +97,23 @@ export const realApi = {
     request('/complaints/transcribe', { method: 'POST', body: { media_id: mediaId, language } }),
 
   // ---- Location ---------------------------------------------------------
-  geocode: (query) => request(`/geo/geocode?q=${encodeURIComponent(query)}`),
-  reverseGeocode: (lat, lng) => request(`/geo/reverse?lat=${lat}&lng=${lng}`),
+  geocode: async (query) => {
+    const data = await nominatim(
+      `search?format=json&limit=5&countrycodes=in&bounded=1&viewbox=${CHENNAI_VIEWBOX}&q=${encodeURIComponent(query)}`
+    );
+    return data.map((r) => ({ label: r.display_name, lat: Number(r.lat), lng: Number(r.lon) }));
+  },
+  reverseGeocode: async (lat, lng) => {
+    const fallback = `Pinned location (${Number(lat).toFixed(5)}, ${Number(lng).toFixed(5)})`;
+    try {
+      const r = await nominatim(
+        `reverse?format=json&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&zoom=17`
+      );
+      return { label: r?.display_name || fallback };
+    } catch {
+      return { label: fallback };
+    }
+  },
   resolveWard: (lat, lng) => request('/geo/resolve', { method: 'POST', body: { lat, lng } }),
 
   // ---- Complaint understanding (CG-MCU) ----------------------------------
@@ -102,6 +127,6 @@ export const realApi = {
   getComplaint: (id) => request(`/complaints/${encodeURIComponent(id)}`),
 
   // ---- Notifications & chat ----------------------------------------------
-  listNotifications: () => request('/notifications'),
+  listNotifications: async () => [],
   chat: (messages) => request('/chat', { method: 'POST', body: { messages } })
 };

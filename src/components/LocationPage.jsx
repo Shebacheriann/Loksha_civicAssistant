@@ -386,7 +386,7 @@ export default function LocationPage({ initialLocation, onSaveLocation, onBack }
                       ) : (
                         <>
                           <span>{wardText() || 'No pin, so the ward cannot be looked up. Officials will locate it from the address.'}</span>
-                          <SimulatedTag show={wardInfo?.simulated} />
+                          <SimulatedTag show={Boolean(wardInfo?.simulated)} />
                         </>
                       )}
                     </div>

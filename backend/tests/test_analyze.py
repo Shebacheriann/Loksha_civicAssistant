@@ -68,7 +68,7 @@ def test_analyze_confident_case_and_location_included(client, db_session):
         "status": "resolved",
         "ward": 82,
         "zone": "Zone 7 \u2013 Ambattur",
-        "office": None,
+        "office": "Zonal Executive Engineer (Roads), Zone 7 Ambattur - Greater Chennai Corporation",
     }
 
 

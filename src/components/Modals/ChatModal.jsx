@@ -108,7 +108,7 @@ export default function ChatModal({ isOpen, onClose }) {
                     {renderMessage(m.content)}
                     {m.simulated && (
                       <div style={{ marginTop: 6 }}>
-                        <SimulatedTag label="Demo reply" />
+                        <SimulatedTag show={Boolean(m?.simulated)} label="Demo reply" />
                       </div>
                     )}
                   </div>

@@ -35,13 +35,13 @@ export default function NotificationDrawer({ isOpen, onClose }) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           {!isLoggedIn && <div className="lk-empty-card">Log in to get updates on your complaints.</div>}
           {error && <div className="lk-empty-card">{error}</div>}
-          {isLoggedIn && !error && items.length === 0 && <div className="lk-empty-card">No updates yet.</div>}
+          {isLoggedIn && !error && items.length === 0 && <div className="lk-empty-card">No notifications yet</div>}
           {items.map((n, i) => (
             <div key={n.id} className={`lk-notification ${i === 0 ? 'unread' : ''}`}>
               <Bell size={18} />
               <div>
                 <h4>
-                  {n.title} <SimulatedTag show={n.simulated} label="Demo" />
+                  {n.title} <SimulatedTag show={Boolean(n?.simulated)} label="Demo" />
                 </h4>
                 {n.body && <p>{n.body}</p>}
                 <span>{relativeTime(n.at)}</span>

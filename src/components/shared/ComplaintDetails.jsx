@@ -11,6 +11,7 @@ import {
   Clock3
 } from 'lucide-react';
 import SimulatedTag from './SimulatedTag';
+import AuthImage from './AuthImage';
 import {
   STATUS_FLOW,
   statusType,
@@ -82,7 +83,7 @@ export function LiabilityCard({ liability }) {
           </span>
           <h4>{copy.title}</h4>
         </div>
-        <SimulatedTag show={liability.simulated} />
+        <SimulatedTag show={Boolean(liability?.simulated)} />
       </header>
       <p className="lk-liability-statement">{liability.statement}</p>
       {liability.fields?.length > 0 && (
@@ -119,7 +120,7 @@ export default function ComplaintDetails({ complaint, compact = false }) {
       <div className="lk-detail-topline">
         <span className="detail-id-badge">#{complaint.id}</span>
         <StatusPill status={complaint.status} />
-        <SimulatedTag show={complaint.simulated} label="Demo data" />
+        <SimulatedTag show={Boolean(complaint?.simulated)} label="Demo data" />
       </div>
 
       <h2 className="lk-detail-title">{complaint.title}</h2>
@@ -161,7 +162,13 @@ export default function ComplaintDetails({ complaint, compact = false }) {
         )}
       </div>
 
-      {photo?.url && <img className="lk-detail-photo" src={photo.url} alt="Evidence attached to this complaint" />}
+      {complaint.nearby_reports > 0 && (
+        <p className="lk-nearby-reports">
+          {complaint.nearby_reports} other citizens reported this nearby · priority raised
+        </p>
+      )}
+
+      {photo?.url && <AuthImage className="lk-detail-photo" src={photo.url} alt="Evidence attached to this complaint" />}
 
       <LiabilityCard liability={complaint.liability} />
 

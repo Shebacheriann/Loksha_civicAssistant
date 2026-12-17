@@ -447,6 +447,119 @@
 .ticket-id-tag { font-size: 12.5px; font-weight: 800; color: var(--accent-primary); }
 .ticket-title { font-size: 16px; font-weight: 800; color: var(--text-main); margin: 4px 0 0; }
 .ticket-cat, .ticket-loc { font-size: 13px; color: var(--text-muted); margin: 0; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.lk-nearby-reports {
+  margin: 4px 0 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: #FFFBEB;
+  border: 1px solid #FDE68A;
+  color: #92400E;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.option-equal-card.is-disabled,
+.option-equal-card:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+  background: #F8FAFC;
+}
+.option-equal-card:disabled:hover {
+  border-color: var(--border-card);
+  box-shadow: none;
+  transform: none;
+}
+.phase-ii-tag {
+  padding: 4px 8px;
+  border: 1px solid #CBD5E1;
+  border-radius: 99px;
+  color: #475569;
+  background: #F1F5F9;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.25;
+  text-align: right;
+}
+.complaint-flow-nav-item:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.lk-prepared-letter-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.lk-print-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background: #FFFFFF;
+  color: var(--text-main);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.lk-print-btn:hover {
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+}
+.lk-letter-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+}
+.lk-letter-grid > div {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+.lk-letter-grid > div:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+.lk-letter-grid dt {
+  font-weight: 700;
+  color: var(--text-muted);
+}
+.lk-letter-grid dd {
+  margin: 0;
+  color: var(--text-main);
+  word-break: break-word;
+}
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .lk-prepared-letter,
+  .lk-prepared-letter * {
+    visibility: visible;
+  }
+  .lk-prepared-letter {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    border: 1px solid #CBD5E1;
+    box-shadow: none;
+    background: #FFFFFF;
+  }
+  .lk-no-print {
+    display: none !important;
+  }
+}
 .success-screen-body .ticket-summary-card { margin: 8px 0 16px; }
 
 @media (max-width: 1023px) {

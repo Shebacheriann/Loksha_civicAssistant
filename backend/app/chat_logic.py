@@ -2,9 +2,10 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import User
+from app.models import Complaint, User
 
 _STATUS_RE = re.compile(
     r"\b(status|track|tracking|latest|update|progress)\b|my complaint|lk-\d{4}-\d+",
@@ -45,6 +46,15 @@ def _last_user_text(messages: Sequence[Any]) -> str:
     return ""
 
 
+def _format_ward_zone(complaint: Complaint) -> str:
+    parts = []
+    if complaint.ward is not None:
+        parts.append(f"Ward {complaint.ward}")
+    if complaint.zone:
+        parts.append(complaint.zone)
+    return ", ".join(parts) if parts else "ward lookup pending"
+
+
 def generate_reply(
     messages: Sequence[Any],
     user: User | None = None,
@@ -55,15 +65,30 @@ def generate_reply(
     Currently uses deterministic rule-based matching so an LLM implementation
     can be swapped in later without changing the router contract.
     """
-    _ = db  # Reserved for future complaint-status lookup once complaints table exists.
     query = _last_user_text(messages)
 
     if _STATUS_RE.search(query):
+        if user is not None and db is not None:
+            latest = db.scalar(
+                select(Complaint)
+                .where(Complaint.user_id == user.id)
+                .order_by(Complaint.created_at.desc(), Complaint.id.desc())
+                .limit(1)
+            )
+            if latest is None:
+                return (
+                    "You haven't filed any complaints yet. Open **File a Complaint** "
+                    "to report a civic issue and track its progress here."
+                )
+            date_str = latest.created_at.strftime("%d %b %Y") if latest.created_at else "unknown date"
+            return (
+                f"Your latest complaint is **{latest.grievance_id}** ({latest.title}) — "
+                f"category: **{latest.category}**, status: **{latest.status}**, "
+                f"{_format_ward_zone(latest)}, filed on {date_str}."
+            )
         return (
-            "Complaint tracking in chat is **coming soon**. Once grievance records "
-            "are connected, I will be able to check your latest complaint status here. "
-            "For urgent civic issues, you can call the Greater Chennai Corporation "
-            "helpline on **1913**."
+            "I couldn't check your complaints right now. Open **File a Complaint** "
+            "to submit a grievance, or call the Greater Chennai Corporation helpline on **1913**."
         )
 
     if _HELPLINE_RE.search(query):
@@ -93,7 +118,7 @@ def generate_reply(
     first_name = user.name.strip().split()[0] if user and user.name and user.name.strip() else ""
     greeting = f"Hello {first_name}! " if first_name else "Hello! "
     return (
-        f"{greeting}I can explain **how Loksha works**, guide you on **how to file a "
-        "complaint**, or share the GCC helpline (**1913**). Complaint tracking in "
-        "chat is coming soon."
+        f"{greeting}I can check the **status of your latest complaint**, explain "
+        "**how Loksha works**, guide you on **how to file a complaint**, or share "
+        "the GCC helpline (**1913**)."
     )
