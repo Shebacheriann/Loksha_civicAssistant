@@ -1,14 +1,22 @@
+from contextlib import asynccontextmanager
 import time
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
+from app import classifier
 from app.config import settings
-from app.routers import analyze, auth, chat, complaints, geo, health
+from app.routers import analyze, auth, chat, complaints, geo, health, media
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    classifier.get_model_version()
+    yield
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title=settings.app_name, version=settings.version)
+    app = FastAPI(title=settings.app_name, version=settings.version, lifespan=lifespan)
 
     app.add_middleware(
         CORSMiddleware,
@@ -31,6 +39,7 @@ def create_app() -> FastAPI:
     app.include_router(complaints.router)
     app.include_router(analyze.router)
     app.include_router(geo.router)
+    app.include_router(media.router)
     return app
 
 

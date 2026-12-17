@@ -73,14 +73,16 @@ def test_chat_with_dev_otp_covers_help_filing_helpline_and_tracking(client):
     assert r_help.status_code == 200
     assert "1913" in r_help.json()["reply"]
 
-    # 4. Complaint status when no complaints table exists yet
+    # 4. Complaint status when user has no complaints yet
     r_status = client.post(
         "/chat",
         headers=headers,
         json={"messages": [{"role": "user", "content": "Status of my latest complaint"}]},
     )
     assert r_status.status_code == 200
-    assert "coming soon" in r_status.json()["reply"].lower()
+    status_reply = r_status.json()["reply"].lower()
+    assert "coming soon" not in status_reply
+    assert "file a complaint" in status_reply
 
 
 def test_chat_uses_latest_user_message_in_conversation_and_greets_user(client):
@@ -103,6 +105,7 @@ def test_chat_uses_latest_user_message_in_conversation_and_greets_user(client):
     reply = res.json()["reply"]
     assert "Karthik" in reply
     assert "1913" in reply
+    assert "coming soon" not in reply.lower()
 
 
 def test_chat_does_not_invent_officers_numbers_or_contracts(client):
@@ -144,3 +147,45 @@ def test_chat_validates_request_payload(client):
 def test_generate_reply_standalone():
     reply = generate_reply([{"role": "user", "content": "How do I file a complaint?"}])
     assert "File a Complaint" in reply
+
+
+def test_chat_status_returns_latest_complaint(client):
+    token = _login_with_dev_otp(client, phone="9840055555", name="Sahana")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    text = "Big pothole on the main road near bus stop"
+    an = client.post(
+        "/complaints/analyze",
+        json={"text": text, "lat": 13.1146, "lng": 80.1548},
+        headers=headers,
+    ).json()
+
+    created = client.post(
+        "/complaints",
+        json={
+            "analysis_id": an["analysis_id"],
+            "text": text,
+            "address": "Ambattur OT bus stop, Chennai",
+            "lat": 13.1146,
+            "lng": 80.1548,
+            "consent": True,
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201
+    complaint = created.json()
+
+    res = client.post(
+        "/chat",
+        headers=headers,
+        json={"messages": [{"role": "user", "content": "What is the status of my latest complaint?"}]},
+    )
+    assert res.status_code == 200
+    reply = res.json()["reply"]
+    assert "coming soon" not in reply.lower()
+    assert complaint["id"] in reply
+    assert complaint["title"] in reply
+    assert complaint["category"] in reply
+    assert complaint["status"] in reply
+    assert f"Ward {complaint['ward']}" in reply
+    assert complaint["zone"] in reply

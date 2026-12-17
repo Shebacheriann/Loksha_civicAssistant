@@ -13,8 +13,10 @@ from sqlalchemy.orm import Session, selectinload
 from app import classifier, geo
 from app.config import settings
 from app.db import get_db
+from app.departments import office_for, parse_zone_parts
 from app.deps import get_current_user
 from app.models import Analysis, AnalysisAskback, User
+from app.translate import to_english
 
 router = APIRouter(tags=["complaints"])
 
@@ -119,6 +121,8 @@ class AnalyzeConfidentOut(BaseModel):
     severity: SeverityOut
     entities: EntitiesOut
     location: LocationOut
+    original_text: str
+    english_text: str
 
 
 class AnalyzeAbstainOut(BaseModel):
@@ -128,6 +132,8 @@ class AnalyzeAbstainOut(BaseModel):
     options: list[AskbackOptionOut] = Field(default_factory=list)
     confidence: float
     location: LocationOut
+    original_text: str
+    english_text: str
 
 
 def _short_place(address: str | None) -> str:
@@ -140,6 +146,15 @@ def _build_title(category: str, address: str | None) -> str:
     base = CATEGORY_TITLES.get(category, "Civic issue reported")
     place = _short_place(address)
     return f"{base} – {place}" if place else base
+
+
+def severity_level_for(score: int) -> Literal["low", "medium", "high"]:
+    """Map a numeric severity score (0-100) to its severity level."""
+    if score >= 65:
+        return "high"
+    if score >= 45:
+        return "medium"
+    return "low"
 
 
 def compute_severity(text: str) -> SeverityOut:
@@ -155,13 +170,7 @@ def compute_severity(text: str) -> SeverityOut:
         score += 15
 
     score = min(score, 100)
-    if score >= 65:
-        level: Literal["low", "medium", "high"] = "high"
-    elif score >= 45:
-        level = "medium"
-    else:
-        level = "low"
-    return SeverityOut(score=score, level=level)
+    return SeverityOut(score=score, level=severity_level_for(score))
 
 
 def _extract_entities(
@@ -216,7 +225,8 @@ def _lookup_askback(
     return entry.get("question"), options
 
 
-def _parse_analysis_id(analysis_id: str) -> int | None:
+def parse_analysis_id(analysis_id: str) -> int | None:
+    """Parse a public 'an_<id>' identifier into its positive integer primary key."""
     if not analysis_id.startswith("an_"):
         return None
     raw_id = analysis_id[3:]
@@ -224,6 +234,9 @@ def _parse_analysis_id(analysis_id: str) -> int | None:
         return None
     val = int(raw_id)
     return val if val > 0 else None
+
+
+_parse_analysis_id = parse_analysis_id
 
 
 def _classify_text(
@@ -247,7 +260,8 @@ def _resolve_location(lat: float | None, lng: float | None) -> dict:
 def _build_analyze_response(
     analysis: Analysis,
     ranked: list[tuple[str, float]],
-    text: str,
+    original_text: str,
+    english_text: str,
     location: dict,
     *,
     abstain: bool,
@@ -257,7 +271,13 @@ def _build_analyze_response(
     analysis_id = f"an_{analysis.id}"
     top_cat, p1 = ranked[0]
     confidence = round(float(p1), 4)
-    location_out = LocationOut(**location)
+
+    resolved_location = dict(location)
+    if not abstain and resolved_location.get("status") == "resolved":
+        zone_no, zone_name = parse_zone_parts(resolved_location.get("zone"))
+        resolved_location["office"] = office_for(top_cat, zone_no, zone_name)
+
+    location_out = LocationOut(**resolved_location)
 
     if abstain:
         return AnalyzeAbstainOut(
@@ -267,6 +287,8 @@ def _build_analyze_response(
             options=options or [],
             confidence=confidence,
             location=location_out,
+            original_text=original_text,
+            english_text=english_text,
         )
 
     return AnalyzeConfidentOut(
@@ -275,9 +297,11 @@ def _build_analyze_response(
         category=top_cat,
         confidence=confidence,
         title=_build_title(top_cat, analysis.address),
-        severity=compute_severity(text),
-        entities=_extract_entities(text, top_cat, analysis.address, location),
+        severity=compute_severity(english_text),
+        entities=_extract_entities(english_text, top_cat, analysis.address, resolved_location),
         location=location_out,
+        original_text=original_text,
+        english_text=english_text,
     )
 
 
@@ -292,8 +316,9 @@ def analyze_complaint(
         for part in (payload.text, payload.transcript)
         if part and part.strip()
     )
+    english_text = str(to_english(combined_text)["english"])
 
-    probs, model_version, ranked, abstained = _classify_text(combined_text)
+    probs, model_version, ranked, abstained = _classify_text(english_text)
     location = _resolve_location(payload.lat, payload.lng)
     now_utc = datetime.now(timezone.utc)
 
@@ -336,6 +361,7 @@ def analyze_complaint(
         analysis,
         ranked,
         combined_text,
+        english_text,
         location,
         abstain=abstained,
         question=question,
@@ -392,7 +418,8 @@ def answer_askback(
     pending_round.answered_at = now_utc
 
     updated_text = f"{analysis.input_text} {answer_value}".strip()
-    probs, model_version, ranked, uncertain = _classify_text(updated_text)
+    english_text = str(to_english(updated_text)["english"])
+    probs, model_version, ranked, uncertain = _classify_text(english_text)
     should_abstain = uncertain and pending_round.round_number < MAX_ASKBACK_ROUNDS
 
     analysis.input_text = updated_text
@@ -424,6 +451,7 @@ def answer_askback(
         analysis,
         ranked,
         updated_text,
+        english_text,
         location,
         abstain=should_abstain,
         question=question,

@@ -1,7 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import LocationPage from './LocationPage';
 import SimulatedTag from './shared/SimulatedTag';
+import PreparedComplaintCard from './shared/PreparedComplaintCard';
+import AuthImage from './shared/AuthImage';
 import { StatusPill, StatusTimeline } from './shared/ComplaintDetails';
+import { formatDateTime } from '../lib/complaints';
 import { api } from '../api';
 import { readStore, writeStore } from '../api/token';
 import { useAppState } from '../state/AppState';
@@ -44,7 +47,7 @@ const SpeechRecognitionImpl =
   typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
 
 const LANGUAGES = [
-  { id: 'en-IN', label: 'English' },
+  { id: 'en-IN', label: 'English / Tanglish' },
   { id: 'ta-IN', label: 'தமிழ் (Tamil)' }
 ];
 
@@ -164,32 +167,25 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess, onR
       ? new Blob(audioChunksRef.current, { type: mediaRecorderRef.current?.mimeType || 'audio/webm' })
       : null;
     mediaRecorderRef.current = null;
-    setTempAudio(blob);
+    setTempAudio(isMock ? blob : null);
 
     const browserText = liveTranscriptRef.current.trim();
-    if (!isMock && blob) {
-      setIsTranscribing(true);
-      try {
-        const media = await api.uploadMedia(blob, 'audio', 'voice-complaint.webm');
-        const result = await api.transcribe(media.id, language);
-        setTempVoice(result.transcript || browserText);
-        setVoiceNote(result.transcript ? '' : 'We could not make out the words. Please type what you said below.');
-      } catch (error) {
-        setTempVoice(browserText);
-        setVoiceNote(error.message || 'Transcription failed. Please type what you said below.');
-      } finally {
-        setIsTranscribing(false);
-      }
-    } else {
-      setTempVoice(browserText);
+    setTempVoice(browserText);
+    if (!isMock) {
       setVoiceNote(
         browserText
-          ? 'Transcribed by your browser’s speech recognition. Please check it.'
-          : SpeechRecognitionImpl
-            ? 'No words were picked up. Try again closer to the mic, or type below.'
-            : 'This browser cannot transcribe speech in demo mode. Please type what you said below.'
+          ? 'Transcribed by your browser. Please review or edit below.'
+          : 'No words were picked up. Try again closer to the mic, or type below.'
       );
+      return;
     }
+    setVoiceNote(
+      browserText
+        ? 'Transcribed by your browser’s speech recognition. Please check it.'
+        : SpeechRecognitionImpl
+          ? 'No words were picked up. Try again closer to the mic, or type below.'
+          : 'This browser cannot transcribe speech in demo mode. Please type what you said below.'
+    );
   };
 
   const stopRecording = () => {
@@ -197,14 +193,19 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess, onR
       clearTimeout(recordingTimeoutRef.current);
       recordingTimeoutRef.current = null;
     }
+    const rec = recognitionRef.current;
+    recognitionRef.current = null;
     try {
-      recognitionRef.current?.stop();
+      rec?.stop();
     } catch {
       /* already stopped */
     }
     const recorder = mediaRecorderRef.current;
-    if (recorder && recorder.state !== 'inactive') recorder.stop();
-    else finishRecording();
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.stop();
+    } else if (isMock || !rec) {
+      finishRecording();
+    }
     setIsRecording(false);
   };
 
@@ -215,6 +216,51 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess, onR
     }
     setMicError('');
     setVoiceNote('');
+
+    if (!isMock) {
+      if (!SpeechRecognitionImpl) {
+        setMicError('Voice needs Chrome or Edge; please type instead.');
+        return;
+      }
+      liveTranscriptRef.current = '';
+      const rec = new SpeechRecognitionImpl();
+      rec.lang = language;
+      rec.continuous = true;
+      rec.interimResults = false;
+      rec.onresult = (event) => {
+        for (let i = event.resultIndex; i < event.results.length; i += 1) {
+          if (event.results[i].isFinal) liveTranscriptRef.current += `${event.results[i][0].transcript} `;
+        }
+      };
+      rec.onerror = (event) => {
+        if (event?.error === 'not-allowed' || event?.error === 'service-not-allowed') {
+          setMicError('Microphone access is needed to record your complaint. Allow access in your browser and try again.');
+        } else if (event?.error !== 'aborted' && event?.error !== 'no-speech') {
+          setMicError('Voice recognition hit an issue. You can edit or type your complaint below.');
+        }
+      };
+      rec.onend = () => {
+        if (recordingTimeoutRef.current) {
+          clearTimeout(recordingTimeoutRef.current);
+          recordingTimeoutRef.current = null;
+        }
+        recognitionRef.current = null;
+        setIsRecording(false);
+        finishRecording();
+      };
+      try {
+        rec.start();
+        recognitionRef.current = rec;
+        setIsRecording(true);
+        recordingTimeoutRef.current = setTimeout(stopRecording, 60000);
+      } catch {
+        recognitionRef.current = null;
+        setIsRecording(false);
+        setMicError('Could not start voice recognition. Please try again or type instead.');
+      }
+      return;
+    }
+
     if (!navigator.mediaDevices?.getUserMedia) {
       setMicError('Microphone access is not available in this browser. You can type your complaint in the Text step instead.');
       return;
@@ -332,8 +378,8 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess, onR
       setCameraError('Please choose a JPG, PNG, or WEBP image.');
       return;
     }
-    if (file.size > 8 * 1024 * 1024) {
-      setCameraError('That photo is larger than 8 MB. Please choose a smaller one.');
+    if (file.size > 5 * 1024 * 1024) {
+      setCameraError('That photo is larger than 5 MB. Please choose a smaller one.');
       return;
     }
     const reader = new FileReader();
@@ -443,7 +489,6 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess, onR
     try {
       const media = [];
       if (photoFile) media.push(await api.uploadMedia(photoFile, 'photo', photoFileName || 'photo.jpg'));
-      if (audioBlob && !isMock) media.push(await api.uploadMedia(audioBlob, 'audio', 'voice-complaint.webm'));
 
       const ticket = await api.submitComplaint({
         analysis_id: analysis?.analysis_id || null,
@@ -556,7 +601,7 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess, onR
             </div>
             <h2>Loksha needs one detail</h2>
             <p>Rather than guess, Loksha asks when it isn’t sure. Your answer sends the complaint to the right team.</p>
-            <SimulatedTag show={analysis.simulated} />
+            <SimulatedTag show={Boolean(analysis?.simulated)} />
           </div>
 
           <div className="lk-askback-card">
@@ -671,7 +716,7 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess, onR
                   <span className="doc-section-label">Subject & category</span>
                   <p className="doc-section-hint">Suggested by Loksha from your description</p>
                 </div>
-                <SimulatedTag show={analysis.simulated} />
+                <SimulatedTag show={Boolean(analysis?.simulated)} />
               </div>
               <h2 className="doc-content-title">{analysis.title}</h2>
               <div className="lk-chip-row">
@@ -782,6 +827,20 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess, onR
             </div>
           </section>
 
+          {ready && (
+            <PreparedComplaintCard
+              title={analysis.title}
+              office={loc.office}
+              description={analysis.english_text || complaintText}
+              originalText={analysis.original_text || complaintText}
+              address={location?.address}
+              ward={ward}
+              zone={zone}
+              date={formatDateTime(new Date().toISOString())}
+              photoUrl={photoData}
+            />
+          )}
+
           <label className="lk-consent">
             <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
             <span>
@@ -834,6 +893,7 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess, onR
   // SUBMITTED
   // ==================================================================
   if (subPage === 'status-view' && createdTicket) {
+    const submittedPhotoUrl = createdTicket.media?.[0]?.url || photoData;
     return (
       <div className="file-complaint-page">
         <div className="top-nav-bar">
@@ -860,11 +920,32 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess, onR
             </div>
             <h3 className="ticket-title">{createdTicket.title}</h3>
             <p className="ticket-cat">
-              {createdTicket.category} <SimulatedTag show={createdTicket.simulated} />
+              {createdTicket.category} <SimulatedTag show={Boolean(createdTicket?.simulated)} />
             </p>
+            {createdTicket.nearby_reports > 0 && (
+              <p className="lk-nearby-reports">
+                {createdTicket.nearby_reports} other citizens reported this nearby · priority raised
+              </p>
+            )}
             <p className="ticket-loc">📍 {createdTicket.address || 'Location provided'}</p>
+            {submittedPhotoUrl && (
+              <AuthImage className="lk-detail-photo" src={submittedPhotoUrl} alt="Complaint evidence" />
+            )}
             <StatusTimeline complaint={createdTicket} />
           </div>
+
+          <PreparedComplaintCard
+            title={createdTicket.title}
+            office={createdTicket.office}
+            description={createdTicket.description}
+            originalText={createdTicket.transcript}
+            address={createdTicket.address}
+            ward={createdTicket.ward}
+            zone={createdTicket.zone}
+            grievanceId={createdTicket.id}
+            date={formatDateTime(createdTicket.created_at)}
+            photoUrl={submittedPhotoUrl}
+          />
 
           <button className="primary-btn" onClick={leave} style={{ borderRadius: '28px', padding: '16px' }}>
             Return to Home
@@ -878,6 +959,7 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess, onR
   // TALK
   // ==================================================================
   if (subPage === 'talk') {
+    const voiceUnsupported = !isMock && !SpeechRecognitionImpl;
     return (
       <div className="file-complaint-page subpage-view">
         <ComplaintFlowNav active="talk" />
@@ -914,11 +996,18 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess, onR
             ))}
           </div>
 
+          {voiceUnsupported && (
+            <div className="permission-message error" role="alert">
+              <AlertCircle size={17} />
+              <span>Voice needs Chrome or Edge; please type instead.</span>
+            </div>
+          )}
+
           <div className="mic-recorder-zone">
             <button
               className={`giant-mic-btn ${isRecording ? 'recording' : ''}`}
               onClick={handleToggleRecord}
-              disabled={isTranscribing}
+              disabled={isTranscribing || voiceUnsupported}
             >
               {isRecording ? <StopCircle size={36} /> : <Mic size={36} />}
             </button>
@@ -1164,9 +1253,25 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess, onR
   // OVERVIEW
   // ==================================================================
   const cards = [
-    { id: 'talk', title: 'Talk', sub: 'Describe the issue', icon: Mic, cls: 'voice', done: isTalkDone },
+    {
+      id: 'talk',
+      title: 'Talk',
+      sub: 'Describe the issue',
+      icon: Mic,
+      cls: 'voice',
+      done: isTalkDone
+    },
     { id: 'text', title: 'Text', sub: 'Type the details', icon: Edit3, cls: 'text', done: isTextDone },
-    { id: 'photo', title: 'Photo', sub: 'Add evidence', icon: Camera, cls: 'photo', done: isPhotoDone, optional: true },
+    {
+      id: 'photo',
+      title: 'Photo',
+      sub: 'Add evidence',
+      icon: Camera,
+      cls: 'photo',
+      done: isPhotoDone,
+      badge: 'Optional',
+      disabled: false
+    },
     {
       id: 'location',
       title: 'Location',
@@ -1192,7 +1297,9 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess, onR
       <div className="file-complaint-scroll-content">
         <div className="page-header-group">
           <h1 className="page-main-title">File a Complaint</h1>
-          <p className="page-subtitle">Talk <em>or</em> type what happened, then confirm the location. A photo helps.</p>
+          <p className="page-subtitle">
+            Talk <em>or</em> type what happened, then confirm the location. A photo helps.
+          </p>
         </div>
 
         <div className="clean-progress-bar-container">
@@ -1202,8 +1309,14 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess, onR
         </div>
 
         <div className="equally-sized-options-grid">
-          {cards.map(({ id, title, sub, icon: Icon, cls, done, optional }) => (
-            <button type="button" key={id} className={`option-equal-card ${done ? 'completed' : ''}`} onClick={() => openSection(id)}>
+          {cards.map(({ id, title, sub, icon: Icon, cls, done, badge, disabled }) => (
+            <button
+              type="button"
+              key={id}
+              className={`option-equal-card ${done ? 'completed' : ''} ${disabled ? 'is-disabled' : ''}`}
+              disabled={disabled}
+              onClick={() => openSection(id)}
+            >
               {done && (
                 <div className="check-badge">
                   <Check size={13} color="#FFFFFF" strokeWidth={3} />
@@ -1213,7 +1326,9 @@ export default function FileComplaintScreen({ onBackToHome, onSubmitSuccess, onR
                 <div className={`option-icon-box ${cls}`}>
                   <Icon size={22} />
                 </div>
-                {optional && <span className="optional-tag">Optional</span>}
+                {badge && (
+                  <span className={disabled ? 'phase-ii-tag' : 'optional-tag'}>{badge}</span>
+                )}
               </div>
               <div className="option-text-group">
                 <h3 className="option-title">{title}</h3>

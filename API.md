@@ -151,6 +151,7 @@ Append the answer to the text and re-run. Same response shape. Ask at most once 
 - Grievance ID format: `LK-<year>-<6-digit sequence>`, e.g. `LK-2026-000123`
 - Start with status `Submitted` and one timeline entry
 - Reject a duplicate from the same user, same category, within 50 m, within 24 h, with `409` and a message
+- `nearby_reports`: count of open complaints (`status` not `Resolved`/`Closed`) from other users with the same category within 50 m filed in the last 30 days (computed on read; raises `severity.score` by 10 per nearby report up to +30, capped at 100)
 
 → `201` with the **Complaint** object below.
 
@@ -171,6 +172,7 @@ Append the answer to the text and re-run. Same response shape. Ask at most once 
   "address": "…", "lat": 13.1146, "lng": 80.1548,
   "ward": 87, "zone": "Zone 7 – Ambattur", "office": "…",
   "severity": { "score": 64, "level": "medium" },
+  "nearby_reports": 0,
   "media": [{ "id": "m_12", "kind": "photo", "url": "/media/m_12" }],
   "timeline": [{ "status": "Submitted", "at": "…", "note": "Filed through Loksha" }],
   "liability": null
